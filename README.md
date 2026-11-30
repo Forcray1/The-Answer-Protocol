@@ -18,8 +18,8 @@ A shared-world retro text adventure: a Rust TCP server, a command-line client an
 - [Testing](#testing)
 - [Group Contributions](#group-contributions)
 - [Resources](#resources)
-- [Timeline](#timeline) (development history and open tasks)
-- [Developer notes: audit and known gaps](#developer-notes-audit-and-known-gaps)
+- [Known limitations](#known-limitations)
+- [Timeline](#timeline) (development history)
 
 ## Description
 
@@ -33,8 +33,8 @@ The project delivers:
 | CLI client | `client`      | Minimal terminal client. Shows server messages in real time while you type raw protocol commands.                     |
 | GUI client | `client_bevy` | Graphical client built with Bevy and egui: 2D rooms, sprites, inventory, quest log, chat box, combat screen, minimap. |
 | Domain     | `domain`      | Types shared by the whole workspace (ids, items, equipment, stats, quest stages, groups).                             |
-| Database   | `database`    | SQLite persistence (accounts with Argon2 password hashes, progress, inventory, position).                             |
-| World data | `world.yaml`  | Static world: rooms, exits, NPCs, items and quests (`listing_items.md` lists the items and mobs).                     |
+| Database   | `database`    | SQLite persistence (accounts with Argon2 password hashes, quests, inventory, position).                               |
+| World data | `world.yaml`  | Static world: rooms, exits, NPCs, items and quests.                                                                   |
 
 All code is Rust, as required (C, C++, Rust, Go or Zig only). No Python is used.
 
@@ -67,9 +67,9 @@ The build tool is **Cargo** (workspace), wrapped by a **Makefile** that provides
 | `make install-deps-linux`                          | Debian/Ubuntu only: install the system libraries Bevy needs.                                 |
 | `make build` (or `make all`)                       | Build the whole workspace (server, CLI, GUI).                                                |
 | `make build-server` / `build-client` / `build-gui` | Build one component.                                                                         |
-| `make run-server`                                  | Start the server on `127.0.0.1:4243` (logs go to stdout and `logs.json`).                    |
-| `make run-client`                                  | Start the CLI client.                                                                        |
-| `make run-client-gui`                              | Start the Bevy GUI client.                                                                   |
+| `make run-server`                                  | Start the server on `0.0.0.0:4243`, reachable from the local network.                        |
+| `make run-client`                                  | Start the CLI client (`SERVER_ADDR=ip:4243` to join another machine).                        |
+| `make run-client-gui`                              | Start the Bevy GUI client (`SERVER_ADDR=ip:4243` to join another machine).                   |
 | `make lint`                                        | `cargo fmt --check` + `cargo clippy -D warnings`. Run `make fmt` first if formatting fails.  |
 | `make fmt`                                         | Format the code with rustfmt.                                                                |
 | `make test`                                        | Run the unit tests.                                                                          |
@@ -88,9 +88,10 @@ Examples:
 ```
 make run-server LOGS=0
 make run-client-gui PROFILE=debug
+SERVER_ADDR=10.13.3.9:4243 make run-client
 ```
 
-Both clients connect to `127.0.0.1:4243` (hard-coded constant, see [Developer notes](#developer-notes-audit-and-known-gaps)).
+Both clients connect to `127.0.0.1:4243` unless the environment variable `SERVER_ADDR` gives another address. The server always listens on port 4243.
 
 The code is linted without crate-level `#![allow(...)]` attributes: warnings must be fixed, not silenced.
 
@@ -113,7 +114,20 @@ The CLI client implements the first approach allowed by the subject: **what you 
 
 ### GUI client
 
-The GUI client logs in through a login menu, shows the current room as a 2D scene (map layers, collisions, other players, NPCs and mobs), and sends protocol commands on your behalf: movement between rooms, `POS` updates, `INTERACT` on NPCs (E key), the combat menu (attack / heavy / magic / flee / item), inventory and equipment actions (equip, use, drop, stat points), the shop and quest-board windows, the quest log (`QUESTS`) and a chat box with separate Global / Room / Group channels. The chat view is separate from the log view (the developer terminal, opened with F1, shows the raw server lines). The minimap shows the number of players in the room and on the server (`WHO`). Movement supports both **WASD** and **ZQSD** layouts. A text console is also available for raw commands.
+The GUI client logs in through a login menu, shows the current room as a 2D scene (map layers, collisions, other players, NPCs, mobs and items on the ground), and sends protocol commands on your behalf.
+
+| Key                  | Action                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| WASD or ZQSD         | Move; walking off the edge of a room sends `MOVE`                                            |
+| E                    | Interact with the closest NPC, enemy or board, or take the closest item                      |
+| N                    | Command panel: one button per command of the subject, and the server's answer                |
+| I                    | Inventory and equipment (equip, use, drop, stat points)                                      |
+| U                    | Quest journal (`QUESTS`)                                                                     |
+| M                    | Minimap, with the number of players in the room and on the server                            |
+| T or Enter           | Chat (Tab changes the channel: Global / Room / Group; `/help` lists the chat commands)       |
+| F1                   | Log view: the raw lines sent by the server, and a prompt for raw commands                    |
+
+The chat view is separate from the log view. Fights have their own screen (attack / heavy / magic / item / flee). The exits of a room are read from `LOOK`, which is sent when the player logs in and enters a room.
 
 ## Architecture
 
@@ -124,7 +138,7 @@ The GUI client logs in through a login menu, shows the current room as a 2D scen
 - `Arc<SqlitePool>`: persistence.
 - A `tokio::sync::broadcast` channel of `GlobalEvent`s.
 
-A separate task ticks once per second to respawn dead NPCs, and another one saves everything on Ctrl-C.
+A separate task ticks once per second to respawn dead NPCs and quest items, and another one saves everything on Ctrl-C. Logs are written by a dedicated thread (see [Server Logging](#server-logging)).
 
 **Request path (dispatcher/router).** Each connection task `select!`s between (a) a line arriving from its socket and (b) an event arriving on the broadcast channel.
 
@@ -134,7 +148,9 @@ A separate task ticks once per second to respawn dead NPCs, and another one save
 
 **Event routing.** A `GlobalEvent` carries a message plus an optional target: one player (`target_player`), a room (`target_room`), a group (`target_group`) or everybody. Every connection task receives every event and decides whether to write it, by checking its own player's room/group. An event is never echoed to the player in `sender_addr`.
 
-**Disconnects.** A session has a single exit point: whatever ends it (`QUIT`, EOF, socket error, failed or blocked send), the player is first removed from the world and from its group, then saved, and only then are the `PRESENCE LEAVE`, `STATS` and global chat events broadcast, so nobody can interact with a player who is already gone (the members of its group get `GROUP LEAVE`). A client that stops reading is dropped after 10 seconds, and a machine that vanished without closing its connection after about 30 seconds (TCP keepalive). A failed or slow send to one client never stops delivery to the others. The `DISCONNECT` log gives the cause: `QUIT`, `connection_lost`, `send_failed` or `server_closed`.
+**Disconnects.** A session has a single exit point: whatever ends it (`QUIT`, EOF, socket error, failed or blocked send), the player is first saved and removed from the world and from its group, and only then are the `PRESENCE LEAVE`, `STATS` and global chat events broadcast, so nobody can interact with a player who is already gone (the members of its group get `GROUP LEAVE`). It is saved before its name is free again, so a client that reconnects at once finds its latest progress. A client that stops reading is dropped after 10 seconds, and a machine that vanished without closing its connection after about 30 seconds (TCP keepalive). A failed or slow send to one client never stops delivery to the others. The `DISCONNECT` log gives the cause: `QUIT`, `connection_lost`, `send_failed` or `server_closed`.
+
+**Persistence.** The subject does not require it, but accounts are saved in `game.db` (SQLite) when the player disconnects and when the server stops: HP, level, XP, gold, room and position, inventory, equipment, stat points, completed quests and quests in progress. The schema is versioned with migrations (`database/migrations/`), applied when the server starts. Guest sessions are never saved.
 
 **Anti-spam.** Per-player cooldowns: 500 ms between `MOVE`, 1 s between attacks, 2 s between `CHAT`. The server also logs flooding patterns (see [Server Logging](#server-logging)).
 
@@ -199,13 +215,13 @@ Every command gets **exactly one reply line**, `OK [data]` or `ERR <code> <MESSA
 
 Standard: `EVT ROOM PRESENCE ENTER|LEAVE <name>`, `EVT ROOM CHAT`, `EVT GLOBAL CHAT`, `EVT GROUP INVITE|JOIN|LEAVE|CHAT`, `EVT STATS players=<count>`.
 
-Extensions: `EVT SESSION`, `EVT ROOM MOVED|POS|PRESENCE ROSTER|MOB_SPAWN|MOB_DESPAWN|BOARD_SPAWN|ITEM_SPAWN|ITEM_DESPAWN`, `EVT GROUP INVITE_SENT|DISBAND`, `EVT COMBAT START|HIT|STUN|STUN_APPLIED|STUN_HIT|END`, `EVT PLAYER_STATS`, `EVT CHAR_STATS`, `EVT INV_DATA`, `EVT EQUIP_DATA`, `EVT GOLD`, `EVT STAT_POINTS`, `EVT SHOP`, `EVT BOARD_QUESTS`, `EVT QUEST_DATA`, `EVT QUEST_UPDATE`, `EVT QUEST_RESET`, `EVT DIALOGUE`, `EVT DIALOGUE_CHOICE`.
+Extensions: `EVT SESSION`, `EVT ROOM MOVED|COMBAT|POS|PRESENCE ROSTER|MOB_SPAWN|MOB_DESPAWN|BOARD_SPAWN|ITEM_SPAWN|ITEM_DESPAWN`, `EVT GROUP INVITE_SENT|DISBAND`, `EVT COMBAT START|HIT|STUN|STUN_APPLIED|STUN_HIT|FLEE_FAILED|END`, `EVT PLAYER_STATS`, `EVT CHAR_STATS`, `EVT INV_DATA`, `EVT EQUIP_DATA`, `EVT GOLD`, `EVT STAT_POINTS`, `EVT SHOP`, `EVT BOARD_QUESTS`, `EVT QUEST_DATA`, `EVT QUEST_UPDATE`, `EVT QUEST_RESET`, `EVT DIALOGUE`, `EVT DIALOGUE_CHOICE`.
 
 ### Errors
 
 Every error line is defined in `server/src/errors.rs`. The RFC codes are used as specified: `201 NAME_IN_USE`, `301 NO_EXIT`, `401 NOT_IN_GROUP`, `402 ALREADY_IN_GROUP`, `404 ITEM_NOT_FOUND` / `ITEM_NOT_IN_INVENTORY` / `NPC_NOT_FOUND`, `405 NPC_NOT_HOSTILE`, `406 NO_QUEST_AVAILABLE`. `900 CONNECTION_FAILED` and `901 SEND_FAILED` are reported by the clients, when there is no server to answer.
 
-The RFC defines no code for the other situations, so we added: `202 NOT_CONNECTED`, `203 ALREADY_CONNECTED`, `204 BAD_CREDENTIALS`, `205 INVALID_NAME`, `302 EXIT_LOCKED`, `400 MALFORMED_COMMAND` / `LINE_TOO_LONG` / `INVALID_ENCODING` / `CONTROL_CHARACTER` / `UNKNOWN_SCOPE` / `UNKNOWN_STAT`, `404 PLAYER_NOT_FOUND` / `GROUP_NOT_FOUND` / `BOARD_SLOT_NOT_FOUND`, `411`-`413` (group invitations), `421`-`425` (items and equipment), `429 MOVE_COOLDOWN` / `ATTACK_COOLDOWN` / `CHAT_COOLDOWN`, `431`-`433` (shop), `441`-`443` (stat points), `451`-`453` (quest board), `461 NO_PENDING_ANSWER`, `500 INTERNAL_ERROR`.
+The RFC defines no code for the other situations, so we added: `202 NOT_CONNECTED`, `203 ALREADY_CONNECTED`, `204 BAD_CREDENTIALS`, `205 INVALID_NAME`, `302 EXIT_LOCKED`, `400 MALFORMED_COMMAND` / `LINE_TOO_LONG` / `INVALID_ENCODING` / `CONTROL_CHARACTER` / `UNKNOWN_SCOPE` / `UNKNOWN_STAT`, `404 PLAYER_NOT_FOUND` / `GROUP_NOT_FOUND` / `BOARD_SLOT_NOT_FOUND`, `411`-`413` (group invitations), `421`-`425` (items and equipment), `429 MOVE_COOLDOWN` / `ATTACK_COOLDOWN` / `CHAT_COOLDOWN`, `431`-`433` (shop), `441`-`443` (stat points), `444 NOT_IN_COMBAT`, `451`-`453` (quest board), `461 NO_PENDING_ANSWER`, `500 INTERNAL_ERROR`.
 
 ### Input validation
 
@@ -233,38 +249,41 @@ Implemented in `server/src/input.rs`. A bad line is answered with an error and n
 
 ## Combat System
 
-Combat is **turn-based and resolved server-side**. A player starts or continues a fight by sending `ATTACK <enemy>` (or `INTERACT` on an enemy, which opens the fight). Only NPCs with `role: enemy` can be attacked, and only in the player's current room.
+Combat is **turn-based and resolved server-side**. A player starts or continues a fight by sending `ATTACK <enemy>`. (The GUI first sends `INTERACT`, which opens the fight screen.) Only NPCs with `role: enemy` can be attacked, and only in the player's current room.
 
 **Initiative order.** There is no initiative roll: the player always acts first. Each attack command is one round: the player strikes, and if the enemy survives it counter-attacks immediately. We chose this because the server is request/response: the player's command is what advances the turn, and a fixed order keeps fights predictable for the GUI turn animation.
 
 **Damage formulas.**
 
 ```
-physical attack = stats.damage + weapon damage         (+20% with the strength medaillon)
-magic attack    = stats.special_damage                 (+12 with the magic staff, +20% with the magical strength medaillon)
-damage_to_enemy = max(1, attack - enemy.defense)       (enemy.special_defense for magic)
-enemy_attack    = enemy.damage                         (default 5)
-damage_to_player = max(1, enemy_attack - (defense + armor defense))   (special_defense instead of defense after a magic attack)
+physical power   = stats.damage + weapon damage        (+20% with the strength medaillon)
+magic power      = stats.special_damage                (+12 with the magic staff, +20% of special_damage with the magical strength medaillon)
+
+physical damage  = max(1, 10 + physical power - enemy.defense)
+magic damage     = max(1, 5 + magic power - enemy.special_defense)
+heavy bonus      = max(1, 75% of max(1, power - enemy defense))        (added to the damage above)
+
+damage_to_player = max(1, enemy.damage - (defense + armor defense))    (special_defense instead of defense after a magic attack)
 ```
 
 - Players start with **100 HP** (`max_hp`, raised by level-ups through stat points); enemies have their own `hp`, `damage`, `defense`, `special_defense` and `exp_reward` in `world.yaml`.
 - `STATUS` returns the current HP, the combat status, level, XP, gold and location as JSON.
 - Every attack is rate-limited to one per second (`ERR 429 ATTACK_COOLDOWN`).
-- Combat results are broadcast: the replies and the `EVT COMBAT *` / `EVT PLAYER_STATS` events update the fighter, `EVT ROOM <room> MOB_DESPAWN` tells the room that a monster died, and fleeing and deaths are announced in the chat.
+- Combat results are broadcast: the other players of the room receive `EVT ROOM COMBAT {"player","target","damage","target_hp","damage_taken","status", ...}` for every attack (status `combat`, `victory` or `defeat`) and when somebody flees (`fled`). `EVT ROOM MOB_DESPAWN` tells them that a monster died, and everybody who was fighting it gets `EVT COMBAT END target_gone`. Deaths are also announced in the global chat.
 
 **Combat commands (our additions to the base `ATTACK`).**
 
 | Command                                  | Effect                                                                                                                               |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `ATTACK_MAGIC <enemy>`                   | Same exchange, scaling on `special_damage` against `special_defense`.                                                                |
-| `ATTACK_HEAVY <enemy>`                   | Physical hit followed by a bonus hit of 75% of its damage (total ×1.75). The player is then **stunned for one turn**: the enemy gets a free counter-attack (`EVT COMBAT STUN_*`). |
+| `ATTACK_HEAVY <enemy>`                   | Physical hit plus the heavy bonus. The player is then **stunned for one turn**: the enemy gets a free counter-attack (`EVT COMBAT STUN_*`). |
 | `ATTACK_MAGIC_HEAVY <enemy>`             | Same heavy mechanic with the magic formula.                                                                                          |
-| `FLEE` (aliases `ESCAPE`, `FUIR`)        | **75% chance** to escape: the fight ends (`EVT COMBAT END flee`). On failure the player stays in combat (`flee_failed`) and the turn is lost. |
+| `FLEE` (aliases `ESCAPE`, `FUIR`)        | **75% chance** to escape: the fight ends (`EVT COMBAT END flee`). On failure the player stays in combat (`EVT COMBAT FLEE_FAILED`). Outside a fight: `ERR 444 NOT_IN_COMBAT`. |
 | `USE <potion>`                           | Out of the attack menu: consumes a potion and heals a percentage of `max_hp`.                                                        |
 
 There is no separate `DEFEND` command: defence is handled by the `defense` / `special_defense` stats, armor and potions, and by choosing `FLEE` when a fight goes badly. This is a conscious design choice (the combat stays centred on the stats the player invests in with `STATUP`).
 
-**Rewards.** When the enemy reaches 0 HP the player gains `exp_reward` XP (plus the experience medaillon bonus), the loot table is rolled by percentage, kill-quest counters advance, and the mob respawns after its `respawn_time` (default 30 s). Each level costs `4*level^2 + 56` XP and gives **3 stat points**, spent with `STATUP <damage|special_damage|defense|special_defense|max_hp>` (`max_hp` gives +5 per point, the others +1). `STATRESET` (the "Reset points" button in the inventory) refunds every spent point; it is refused during a fight.
+**Rewards.** When the enemy reaches 0 HP the player gains `exp_reward` XP (plus the experience medaillon bonus), the loot table is rolled by percentage, kill-quest counters advance, and the mob respawns after its `respawn_time` (default 30 s). A level-up restores all HP. Each level costs `4*level^2 + 56` XP and gives **3 stat points**, spent with `STATUP <damage|special_damage|defense|special_defense|max_hp>` (`max_hp` gives +5 per point, the others +1). `STATRESET` (the "Reset points" button in the inventory) refunds every spent point; it is refused during a fight.
 
 **Death.** When the player reaches 0 HP the death is announced on the global chat and logged (`DEATH`), the player respawns in the safe start room `Start_oasis` with **30% of their maximum HP** (minimum 1), and the fight ends.
 
@@ -272,7 +291,7 @@ There is no separate `DEFEND` command: defence is handled by the `defense` / `sp
 
 Quests are declared in `world.yaml` and driven by the server (`server/src/handlers/quest_*.rs` and `npc.rs`).
 
-**Structure.** A quest has an id, a name, a description, a giver NPC, rewards (experience, gold and/or items) and a list of **stages**. Each stage has one objective:
+**Structure.** A quest has an id, a name, a description, a giver NPC and rewards (experience, gold and/or items). It is either a single objective (`deliver_item`, `deliver_items` or `talk_to_npc`: bring the items to an NPC, or talk to it) or a list of **stages**, each with one objective:
 
 | Objective            | Completed when                                                                                                                            |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -281,17 +300,30 @@ Quests are declared in `world.yaml` and driven by the server (`server/src/handle
 | `kill_mob` (`count`) | The player kills the target NPC `count` times (a per-player counter is kept).                                                             |
 | `answer_dialogue`    | The player answers the NPC with the expected answer (`ANSWER <npc> <answer>`). A wrong answer can show a custom line and reset the quest. |
 
-**Progression and validation.** Talking to the giver starts the quest; every stage is validated server-side (the client never says "I did it"), and the NPC dialogue changes with the stage. When the last stage is validated the quest is completed, moved to `completed_quests`, and the reward is granted, then `EVT QUEST_UPDATE` is sent. `QUEST <npc>` accepts a quest without the dialogue, and `QUESTS` returns the active and completed quests as a JSON array; progress is saved with the account.
+**Progression and validation.** Talking to the giver starts the quest; every stage is validated server-side (the client never says "I did it"), and the NPC dialogue changes with the stage. When the last stage is validated the quest is completed, moved to `completed_quests`, and the reward is granted, then `EVT QUEST_UPDATE` is sent. `QUEST <npc>` accepts a quest without the dialogue, and `QUESTS` returns the active and completed quests as a JSON array.
+
+**Saving.** Completed quests and quests in progress (stage and kill counter) are saved with the account and restored on login. Saved progress that no longer matches `world.yaml` (unknown quest or stage) is ignored. Board quests are kept in memory by the server: they survive a reconnection but not a server restart.
 
 **Rewards.** Experience (which can level the player up), gold, and items. Rewards listing the same item several times give several units.
 
 **Quests shipped.**
 
-1. **The Answer Protocol** (`main_quest`, giver: Queen): bring `urbosas_cimeter` (from the caves) to the Queen, then kill `Final_boss` in the temple. The temple is locked: entering it from the castle needs the `temple_pass` item (`ERR 302 EXIT_LOCKED` otherwise).
-2. **Dory's Gift** (`quest_dory`, giver: Dory): answer Dory's question correctly (`yes`). Reward: 50 XP and the `magical_strength_medaillon`.
-3. **Board quests** (replayable): the notice boards in `Start_oasis` and `Oasis2` share a pool of 6 kill quests generated by the server (kill 2-10 of a given mob, 10-20 gold per required kill). `BOARD_QUESTS` lists them, `BOARD_TAKE <slot>` locks one to a player, `BOARD_ABANDON` gives it back, and a completed slot is regenerated.
+| Quest                                 | Giver    | Objective                                                        | Reward                                            |
+| ------------------------------------- | -------- | ---------------------------------------------------------------- | ------------------------------------------------- |
+| The Answer Protocol (`main_quest`)    | Queen    | Bring back the `graal`, dropped by the Basilic in `Cave4`        | `urbosas_cimeter`, `temple_pass`, 1000 EXP        |
+| Temple Threat (`quest_dragon_eye`)    | Queen    | Kill the dragon (`Drake`) in `Temple4`                           | 500 EXP                                           |
+| Dory's Gift (`quest_dory`)            | Dory     | Answer the question correctly (`yes`)                            | `magical_strength_medaillon`, 50 EXP              |
+| Sir Gragas' Errand (`quest_gragas`)   | Gragas   | Talk to the Queen, then report to Gragas                         | 200 gold                                          |
+| Soufiane's Merch (`quest_soufiane`)   | Soufiane | Bring the `PMsword` (on the ground in `Oasis2`, or from Forgeon) | `strength_medaillon`                              |
+| Jamato's Armor (`quest_jamato`)       | Jamato   | Bring 10 `bone` (skeletons)                                      | `bone_armor`                                      |
+| Remy's Diamonds (`quest_remy`)        | Remy     | Bring 4 `diamond` (golems)                                       | `xp_medaillon`, 250 EXP                           |
+| Zek's Potions (`quest_zek`)           | Zek      | Talk to Zek                                                      | 3 `healing_potion`                                |
 
-Quest items are flagged `type: quest`: they cannot be dropped, and picking one up is tracked **per player** (each player can take it once), so a quest item does not disappear for the other players.
+The temple is locked: going from `Castle` to `Temple1` needs the `temple_pass` of the main quest (`ERR 302 EXIT_LOCKED` otherwise).
+
+**Board quests** (replayable): the notice boards in `Start_oasis` and `Oasis2` share a pool of 6 kill quests generated by the server (kill 2-10 skeletons, golems or bandits, 10-20 gold per required kill). `BOARD_QUESTS` lists them, `BOARD_TAKE <slot>` locks one to a player, `BOARD_ABANDON` gives it back, and a completed slot is regenerated.
+
+Quest items are flagged `type: quest`: they cannot be dropped. Like any item, taking one removes it from the room for everybody. It comes back 60 seconds later as a new instance, so every player can do the quest, but a player who holds it, or who completed its quest, does not see it and cannot take a second one.
 
 ## World Design
 
@@ -319,16 +351,42 @@ Quest items are flagged `type: quest`: they cannot be dropped, and picking one u
 - **Loop:** `Start_oasis → Wild2 → Wild1 → Wild3 → Start_oasis` (full circuit).
 - **Optional branches:** `Wild5` (dead end), `Oasis2 → Wild7` (dead end), `Wild6 → Cave1..4` (caves, quest item), `Wild4 → City → Castle → Temple1..4` (final boss).
 
-| Zone   | Rooms               | Content                                                                                                       |
-| ------ | ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Spawn  | `Start_oasis`       | Gragas, Jamato, Fatih; items `Excalibur`, `Dague` on the ground; quest board.                                 |
-| Wilds  | `Wild1`–`Wild7`     | `SandMonster` (enemy) in `Wild3`; Guard1/Guard2 in `Wild4`; Zek in `Wild5`; Mage in `Wild6`; Remy in `Wild7`. |
-| Oasis  | `Oasis2`            | Anwar, Forgeon (merchant), Axel, Elyesa; quest board.                                                         |
-| City   | `City`, `Castle`    | Guards, Dory, Oguzhan, Soufiane and the Queen.                                                                |
-| Caves  | `Cave1`–`Cave4`     | `urbosas_cimeter` (quest item) in `Cave4`.                                                                    |
-| Temple | `Temple1`–`Temple4` | `Final_boss` (300 HP) in `Temple4`.                                                                           |
+| Zone   | Rooms               | Content                                                                                                                                       |
+| ------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spawn  | `Start_oasis`       | Gragas, Jamato, Fatih; quest board; a `bone` on the ground; `xp`, a 1 HP target that gives XP and gold, meant for tests and evaluations.        |
+| Wilds  | `Wild1`–`Wild7`     | Skeletons in `Wild1`, `Wild2` and `Wild3`; two guards in `Wild4`; Zek and two bandits in `Wild5`; Mage and a rat in `Wild6`; Remy and two golems in `Wild7`. |
+| Oasis  | `Oasis2`            | Anwar, Forgeon (merchant), Axel, Elyesa; quest board; `PMsword` on the ground.                                                                  |
+| City   | `City`, `Castle`    | The Queen, Dory, Oguzhan, Soufiane and two guards in `City`; the temple guard in `Castle`.                                                      |
+| Caves  | `Cave1`–`Cave4`     | Rats in `Cave1` and `Cave2`, the skeleton leader in `Cave3`, the Basilic in `Cave4`.                                                            |
+| Temple | `Temple1`–`Temple4` | A sand monster in each of `Temple1` to `Temple3`, the dragon in `Temple4`.                                                                      |
 
-**NPC roles:** enemies (`SandMonster`, `Final_boss`, and the mobs listed in `listing_items.md`), quest givers (the Queen and Dory give quests; the other NPCs flagged `Quest_giver` are reserved for future quests), a merchant (Forgeon, `BUY`) and dialogue-only NPCs (guards, villagers). **Items:** weapons, armor, medaillons (strength, magical strength, experience), consumables (healing potions), the temple pass and quest items. The world contains more than the 4 items required and several can be obtained in-world: two weapons lie in the spawn room, a quest weapon is in the caves, medaillons are quest rewards or shop goods, and monsters drop loot. The complete list is in `listing_items.md`.
+**NPC roles:** enemies (17), quest givers (Queen, Dory, Gragas, Soufiane, Jamato, Remy, Zek), a merchant (Forgeon, `BUY`), notice boards (2) and dialogue-only NPCs (guards, villagers).
+
+| Enemy                                  | HP  | Damage | Defense / special | EXP  | Gold | Drops                                  | Respawn |
+| -------------------------------------- | --- | ------ | ----------------- | ---- | ---- | -------------------------------------- | ------- |
+| Squeletton (`Squeletton`, `1`, `2`)    | 50  | 1      | 2 / 1             | 65   | 5    | `bone` 80%                             | 10 s    |
+| Rat (`Rat`, `Rat1`, `Rat2`)            | 100 | 10     | 5 / 4             | 115  | 8    | `healing_herb` 30%, `bone` 20%         | 20 s    |
+| Golem (`Golem1`, `Golem2`)             | 100 | 10     | 15 / 5            | 100  | 8    | `diamond` 70%                          | 10 s    |
+| Bandit (`bandit1`, `bandit2`)          | 120 | 20     | 15 / 5            | 150  | 12   | `healing_herb` 50%                     | 15 s    |
+| Squeletton leader (`leader_Squeletton`) | 200 | 20    | 10 / 10           | 265  | 20   | `bone` 80%, `dagger` 5%                | 20 s    |
+| Sand Monster (`sandmonster1` to `3`)   | 200 | 30     | 15 / 20           | 400  | 25   | -                                      | 30 s    |
+| Basilic (`Basilic`, boss)              | 300 | 30     | 20 / 10           | 500  | 100  | `graal` 100%                           | 4 min   |
+| Dragon (`Drake`, boss)                 | 600 | 50     | 30 / 30           | 1000 | 250  | `dragon_eye` 100%                      | 40 min  |
+
+**Items** (19 in `world.yaml`):
+
+| Kind        | Items                                                                                                              | Where                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| Weapons     | `dagger` (5), `PMsword` (5), `steel_sword` (12), `urbosas_cimeter` (25), `magic_staff` (12 magic), `Excalibur` (999) | Drop, ground, shop, main quest; the last two are not placed in the world |
+| Armor       | `leather_armor` (3), `bone_armor` (5), `steel_armor` (7)                                                           | Shop, quest                                                      |
+| Medaillons  | `strength_medaillon` (+20%), `magical_strength_medaillon` (+20%), `xp_medaillon` (+50% EXP)                        | Quests                                                           |
+| Consumables | `healing_potion` (50% HP), `healing_herb` (25% HP)                                                                 | Shop, quest, drops                                               |
+| Key items   | `graal`, `dragon_eye`, `temple_pass`                                                                               | Bosses, main quest                                               |
+| Materials   | `bone`, `diamond`                                                                                                  | Ground, drops                                                    |
+
+Forgeon sells `healing_potion` (20 gold), `PMsword` (50), `steel_sword` (100), `leather_armor` (100) and `steel_armor` (200).
+
+**Loading.** `world.yaml` is validated when the server starts: exits, NPCs, items, drops and quest references must exist, otherwise the server refuses to start.
 
 ## Server Logging
 
@@ -352,7 +410,7 @@ The server logs every event as **one JSON object per line**, always with the sam
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Connections | `CONNECTION_OPENED` / `CONNECTION_CLOSED` for every TCP connection, even without login; `CONNECT` (account type `new`, `returning` or `guest`), `DISCONNECT` and `AUTH_FAIL`. All have the IP address and port. Closing events have the reason: `QUIT`, `connection_lost`, `send_failed` or `server_closed`. |
 | Commands    | `COMMAND` for every command, with its parameters; `RESPONSE` for every reply, with `code` when it is an error.                                                                  |
-| Items       | `TAKE`, `DROP` (with the room and the unique id of the item), `LOOT`, `BUY`, `ITEM_USED`, `ITEM_DELIVERED`, `EQUIP`, `UNEQUIP`.                                                 |
+| Items       | `TAKE`, `DROP` (with the room and the unique id of the item), `LOOT`, `BUY`, `ITEM_USED`, `ITEM_DELIVERED`, `ITEM_RESPAWN`, `EQUIP`, `UNEQUIP`.                                                 |
 | NPCs        | `TALK`, `ANSWER`, `QUEST_REQUEST`, `NPC_RESPAWN`.                                                                                                                               |
 | Combat      | `COMBAT_START` (opened with `INTERACT`), `COMBAT` (result of every attack, including victory and defeat), `FLEE`, `DEATH`.                                                      |
 | Quests      | `QUEST_START`, `QUEST_PROGRESS`, `QUEST_COMPLETE` (with the rewards), `QUEST_RESET`; `BOARD_TAKE`, `BOARD_PROGRESS`, `BOARD_COMPLETE`, `BOARD_ABANDON`.                         |
@@ -379,33 +437,39 @@ Repeated `AUTH_FAIL`, `INVALID_INPUT` or `ABUSE_PATTERN` entries from one IP ind
 
 ## Testing
 
-All tests are manual; start the server (`make run-server`) and open clients with `make run-client` (or `nc 127.0.0.1 4243`). Note that `MOVE` has a 500 ms cooldown, so wait between moves when pasting scripts. `make lint` and `make test` check the code quality and the unit tests.
+`make test` runs the unit tests (input validation, logging, protocol parsing of the GUI, quest board) and `make lint` checks the code. The rest is tested by hand: start the server (`make run-server`) and open clients with `make run-client` (or `nc 127.0.0.1 4243`). `MOVE` has a 500 ms cooldown, so wait between moves when pasting scripts.
 
 **Multiplayer.** Open two CLI clients.
 
 ```
 (client 1) CONNECT alice pw1
 (client 2) CONNECT bob pw2
-(client 1)  <- EVT ROOM Start_oasis PRESENCE ENTER bob ...
+(client 1)  <- EVT ROOM PRESENCE ENTER bob
 (client 1) WHO                    -> OK { "room": ["alice", "bob"], "server": 2 }
 (client 1) CHAT GLOBAL hello      -> OK, then both clients get EVT GLOBAL CHAT alice hello
 (client 1) MOVE north             -> bob sees PRESENCE LEAVE alice
 (client 2) CHAT ROOM hi           -> alice does NOT receive it (different rooms)
 ```
 
-Test items by having alice `TAKE Dague` and then `LOOK` from bob's client: the item is gone for bob. After `DROP Dague` it is visible and takeable again. Test disconnects by killing one client with Ctrl-C: the other must see `PRESENCE LEAVE` and keep working.
+Test items in `Start_oasis` by having alice `TAKE bone` and then `LOOK` from bob's client: the item is gone for bob, and `TAKE bone` answers `ERR 404 ITEM_NOT_FOUND`. After `DROP bone` it is visible and takeable again. Names with spaces work too: `TAKE PM Sword` in `Oasis2`. Test disconnects by killing one client with Ctrl-C: the other must see `PRESENCE LEAVE` and keep working.
 
 **Groups.** `GROUP CREATE` (alice), `GROUP INVITE bob`, `GROUP JOIN alice` (bob), `CHAT GROUP hi`, `GROUP`, `GROUP LEAVE`.
 
-**Combat.** Go to the sand monster: from `Start_oasis`, `MOVE west` reaches `Wild3`. `LOOK` shows `SandMonster`. Send `ATTACK SandMonster` repeatedly (at least 1 s apart; faster answers `ERR 429 ATTACK_COOLDOWN`). Check the damage in each reply, `STATUS`, the XP gain and the `MOB_DESPAWN` event on kill. Also try `ATTACK_MAGIC`, `ATTACK_HEAVY` (the next turn the enemy hits for free) and `FLEE` (about 3 times out of 4 it succeeds). Let the monster beat you to check the death path: you must reappear in `Start_oasis` with 30% HP. Wait for the monster's `respawn_time` and send another command to see it respawn.
+**Combat.** From `Start_oasis`, `MOVE west` reaches `Wild3`, where `LOOK` shows `Squeletton`. Send `ATTACK Squeletton` repeatedly (at least 1 s apart; faster answers `ERR 429 ATTACK_COOLDOWN`). Check the JSON of each reply, `STATUS`, the XP gain and the `MOB_DESPAWN` event on kill; it respawns after 10 s. A second client in the room sees every hit as `EVT ROOM COMBAT`. Also try `ATTACK_MAGIC`, `ATTACK_HEAVY` (the next turn the enemy hits for free), `FLEE` (it succeeds about 3 times out of 4; outside a fight it answers `ERR 444 NOT_IN_COMBAT`), `ATTACK Gragas` (`ERR 405 NPC_NOT_HOSTILE`) and `ATTACK nobody` (`ERR 404 NPC_NOT_FOUND`).
+
+For the death path, fight the Basilic with a new player: from `Start_oasis` go `south, west, west, south, south` to `Cave4` and `ATTACK Basilic`. You must reappear in `Start_oasis` with 30% HP.
+
+To test the bosses quickly, `ATTACK xp` in `Start_oasis` gives many levels, then spend the points with `STATUP damage`, `STATUP defense` and `STATUP max_hp`.
 
 **Quests.**
 
-- *Dory's Gift:* `Start_oasis → east (Wild4) → north (City)`, `TALK Dory`, then `ANSWER Dory yes`. Expect the quest completion message, +50 XP and the medaillon in `INVENTORY`. Replay with a wrong answer to check the reset dialogue.
-- *The Answer Protocol:* `TALK Queen` in `City`; from `Start_oasis` go `south, west, west, south, south` to `Cave4` and `TAKE urbosas_cimeter`; walk back and `TALK Queen` again (the item is handed over and stage 2 starts); then go `City → east (Castle) → east` (needs `temple_pass`) to `Temple1` ... `Temple4` and defeat `Final_boss`. Check `QUESTS` after each step.
+- *Dory's Gift:* `Start_oasis → east (Wild4) → north (City)`, `TALK Dory`, then `ANSWER Dory yes`. Expect the quest completion message, +50 XP and the medaillon in `INVENTORY`. With another player, answer `no` first to check that the quest is reset.
+- *Sir Gragas' Errand:* `QUEST Gragas` in `Start_oasis`, `TALK Queen` in `City`, then `TALK Gragas` again: +200 gold. Check `QUESTS` after each step (`0/2`, `1/2`, completed).
+- *Soufiane's Merch:* `TAKE PM Sword` in `Oasis2`, then `TALK Soufiane` in `City`. The sword disappears for everybody and is back after 60 seconds, but not for the player who already has it.
+- *The Answer Protocol and Temple Threat:* `TALK Queen` in `City` starts both. Kill the Basilic in `Cave4` (it drops the `graal`) and `TALK Queen` again: the graal is handed over and you receive the temple pass. Then go `City → east (Castle) → east (Temple1)` ... `Temple4` and defeat `Drake`.
 - *Board:* in `Start_oasis`, `BOARD_QUESTS`, `BOARD_TAKE 1`, kill the requested mobs, then check the reward and the regenerated slot; `BOARD_ABANDON` releases a taken quest.
 
-**Persistence.** Quit, restart the server and `CONNECT` again with the same name and password: level, XP, inventory, room and position are restored; a wrong password answers `ERR 204 BAD_CREDENTIALS`. A guest session (`CONNECT bob` without password) is not saved.
+**Persistence.** Quit, restart the server and `CONNECT` again with the same name and password: level, XP, inventory, room, position and quests (completed and in progress) are restored; a wrong password answers `ERR 204 BAD_CREDENTIALS`. A guest session (`CONNECT bob` without password) is not saved.
 
 **Logging and abuse.** `tail -f logs.json` while playing: every command and response must appear. Open 5 connections within 10 seconds, or paste 25 commands at once, and look for `ABUSE_PATTERN`.
 
@@ -431,10 +495,31 @@ References:
 - RFC 9293 (TCP) and the attached RFC 42TAP
 - Background on MUDs (Multi-User Dungeons)
 
-**How AI was used.**
-AI has been used to help with research, and to fasten the code, as in righting basic functions, and structs. All concepts have been learnt and understand, AI has been used for the sole purpose of doing repetitive tasks.
+**How AI was used.** During the development, AI was used for research and to write repetitive code faster, such as basic functions and structs.
 
-## Timeline:
+In November 2026 we also used an AI coding assistant (Claude Code) to compare the project with the subject and the RFC, and to write the resulting changes:
+
+- protocol: RFC reply formats and error codes, in the server and in the message parsing of both clients;
+- server robustness: disconnections, input validation, password masking;
+- logging: the writer thread and most of the events;
+- gameplay: combat events for the room, `FLEE`, unique quest items, saving of quest progress;
+- lint fixes, formatting, the unit tests of these parts, and the matching sections of this README.
+
+It also ran end-to-end tests against the server, with scripts that are not part of the repository.
+
+## Known limitations
+
+- `POS` commands are not logged one by one (see [Server Logging](#server-logging)).
+- Accounts are saved on disconnection and on Ctrl-C only: a killed server loses the progress of the connected players.
+- A database used by this version cannot be opened by an older version of the server (migration 9).
+- On Ctrl-C the items on the ground are written back to `world.yaml`.
+- A guest who disconnects keeps its board quest, so its slot stays taken until the server restarts.
+- The validation of `world.yaml` does not check shop items and quest dialogues.
+- Player names are case-sensitive (`Alice` and `alice` are two players), and the number of connections is not limited.
+- With another group's server, the GUI can log in, move, chat and manage groups, but NPCs and ground items are only drawn from our own extension events, and its attack button uses our `INTERACT` extension.
+- There is no `HELP` command.
+
+## Timeline
 ````
 09/06/2026:
     avauclai:
@@ -488,11 +573,11 @@ AI has been used to help with research, and to fasten the code, as in righting b
 	avauclai:
 		- Added a first version of the inventory UI
 		- Added first version of Login Menu
-		- Correction BUG affichage position joueur client bevy
+		- Fixed the display of the player position in the Bevy client
 06/08/2026:
 	avauclai:
-		- fix du bug de teleportation
-		- brouillon fonctionnel de l'inventaire UI
+		- Fixed the teleportation bug
+		- Working draft of the inventory UI
 12/08/2026:
 	mlorenzo:
 		- Added the move between zones through the bevy client
@@ -652,8 +737,3 @@ AI has been used to help with research, and to fasten the code, as in righting b
 		- Update README
 		- Button pannel for each mandatory commands (press 'n')
 ````
-
-TODO:
-	- Help Command
-	- MAJ README
-	- pass lint
