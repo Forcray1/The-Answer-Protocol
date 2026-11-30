@@ -1,5 +1,6 @@
 //! `BUY` and the merchant listing.
 
+use serde_json::json;
 use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
@@ -7,6 +8,7 @@ use crate::errors;
 use crate::events::{to_player, GlobalEvent};
 use crate::handlers::player_events::{get_inv_data_event, player_stats_event};
 use crate::handlers::util::ci_eq;
+use crate::logging::log_event;
 use crate::state::{Player, ServerState};
 use crate::world::{Npc, WorldData};
 
@@ -66,6 +68,16 @@ pub(crate) fn handle_buy(
     let bucket = item_def.bucket();
     player.inventory.add(shop_entry.item_id.clone(), bucket);
     let gold_left = player.money;
+    log_event(
+        "BUY",
+        &player.username,
+        json!({
+            "item_id": shop_entry.item_id,
+            "npc": npc.id.as_str(),
+            "price": shop_entry.price,
+            "gold_left": gold_left,
+        }),
+    );
     let item_name = item_def.name.clone();
 
     // Send inventory + stats refresh

@@ -8,14 +8,20 @@
 use std::collections::HashMap;
 
 use domain::RoomId;
+use serde_json::json;
 
+use crate::logging::{log_error, log_event};
 use crate::state::RuntimeItem;
 
 pub fn save_world_state(room_items: &HashMap<RoomId, Vec<RuntimeItem>>, world_path: &str) {
     let content = match std::fs::read_to_string(world_path) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("[SAVE] Cannot read {}: {}", world_path, e);
+            log_error(
+                "SAVE_ERROR",
+                "server",
+                json!({"operation": "read", "file": world_path, "error": e.to_string()}),
+            );
             return;
         }
     };
@@ -23,7 +29,11 @@ pub fn save_world_state(room_items: &HashMap<RoomId, Vec<RuntimeItem>>, world_pa
     let mut value: serde_yaml::Value = match serde_yaml::from_str(&content) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("[SAVE] Cannot parse world.yaml: {}", e);
+            log_error(
+                "SAVE_ERROR",
+                "server",
+                json!({"operation": "parse", "file": world_path, "error": e.to_string()}),
+            );
             return;
         }
     };
@@ -48,11 +58,19 @@ pub fn save_world_state(room_items: &HashMap<RoomId, Vec<RuntimeItem>>, world_pa
     match serde_yaml::to_string(&value) {
         Ok(output) => {
             if let Err(e) = std::fs::write(world_path, output) {
-                eprintln!("[SAVE] Cannot write world.yaml: {}", e);
+                log_error(
+                    "SAVE_ERROR",
+                    "server",
+                    json!({"operation": "write", "file": world_path, "error": e.to_string()}),
+                );
             } else {
-                println!("[SAVE] world.yaml updated with current ground items.");
+                log_event("WORLD_SAVED", "server", json!({"file": world_path}));
             }
         }
-        Err(e) => eprintln!("[SAVE] Cannot serialize world.yaml: {}", e),
+        Err(e) => log_error(
+            "SAVE_ERROR",
+            "server",
+            json!({"operation": "serialize", "file": world_path, "error": e.to_string()}),
+        ),
     }
 }

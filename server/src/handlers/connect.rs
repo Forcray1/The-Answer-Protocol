@@ -19,7 +19,7 @@ use crate::handlers::wire::{
     presence_roster_line, room_item_roster, room_mob_roster, room_presence_roster,
 };
 use crate::input::is_valid_name;
-use crate::logging::log_event;
+use crate::logging::{log_error, log_event, log_warn};
 use crate::state::{Player, ServerState, START_ROOM};
 use crate::world::WorldData;
 use crate::DbPool;
@@ -65,9 +65,13 @@ pub async fn save_player_to_db(pool: &DbPool, player: &Player) {
     .await;
 
     if let Err(e) = result {
-        eprintln!("[DB] Error saving player {}: {}", player.username, e);
+        log_error(
+            "DB_ERROR",
+            &player.username,
+            json!({"operation": "save", "error": e.to_string()}),
+        );
     } else {
-        println!("[DB] Player {} saved.", player.username);
+        log_event("PLAYER_SAVED", &player.username, json!({}));
     }
 }
 
@@ -102,7 +106,11 @@ pub async fn process_connect(
         let loaded = match database::load_player(pool, &pseudo).await {
             Ok(data) => data,
             Err(e) => {
-                eprintln!("[DB] Player load error: {}", e);
+                log_error(
+                    "DB_ERROR",
+                    &pseudo,
+                    json!({"operation": "load", "error": e.to_string()}),
+                );
                 return errors::INTERNAL_ERROR.to_string();
             }
         };
@@ -111,16 +119,28 @@ pub async fn process_connect(
             match database::verify_player(pool, &pseudo, &password).await {
                 Ok(true) => {}
                 Ok(false) => {
-                    log_event("AUTH_FAIL", &pseudo, json!({"ip": addr.to_string()}));
+                    log_warn(
+                        "AUTH_FAIL",
+                        &pseudo,
+                        json!({"ip": addr.ip().to_string(), "port": addr.port()}),
+                    );
                     return errors::BAD_CREDENTIALS.to_string();
                 }
                 Err(e) => {
-                    eprintln!("[DB] Verification error: {}", e);
+                    log_error(
+                        "DB_ERROR",
+                        &pseudo,
+                        json!({"operation": "verify", "error": e.to_string()}),
+                    );
                     return errors::INTERNAL_ERROR.to_string();
                 }
             }
         } else if let Err(e) = database::register_player(pool, &pseudo, &password).await {
-            eprintln!("[DB] Account creation error: {}", e);
+            log_error(
+                "DB_ERROR",
+                &pseudo,
+                json!({"operation": "register", "error": e.to_string()}),
+            );
             return errors::INTERNAL_ERROR.to_string();
         }
         loaded
@@ -138,9 +158,10 @@ pub async fn process_connect(
         let room = if world.world.locations.contains_key(&data.current_room) {
             data.current_room
         } else {
-            eprintln!(
-                "[CONNECT] Unknown room '{}' for player '{}', fallback to '{}'.",
-                data.current_room, pseudo, START_ROOM
+            log_warn(
+                "UNKNOWN_ROOM",
+                &pseudo,
+                json!({"room": data.current_room.as_str(), "fallback": START_ROOM}),
             );
             RoomId::from(START_ROOM)
         };
@@ -193,7 +214,7 @@ pub async fn process_connect(
         log_event(
             "CONNECT",
             &pseudo,
-            json!({"ip": addr.to_string(), "type": "returning"}),
+            json!({"ip": addr.ip().to_string(), "port": addr.port(), "type": "returning"}),
         );
         announce_arrival(tx, addr, &pseudo, "is back!", &enter_room, &skin, px, py);
         to_all(tx, None, player_count_event(guard.players.len()));
@@ -229,7 +250,7 @@ pub async fn process_connect(
     log_event(
         "CONNECT",
         &pseudo,
-        json!({"ip": addr.to_string(), "type": kind}),
+        json!({"ip": addr.ip().to_string(), "port": addr.port(), "type": kind}),
     );
     let (px, py) = (player.pos_x as i64, player.pos_y as i64);
     announce_arrival(

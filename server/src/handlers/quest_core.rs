@@ -1,5 +1,6 @@
 //! Quest bookkeeping shared by dialogue and combat: progress, stages, rewards.
 
+use serde_json::json;
 use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
@@ -9,6 +10,7 @@ use domain::ItemBucket;
 use crate::events::{to_player, GlobalEvent};
 use crate::handlers::player_events::player_stats_event;
 use crate::handlers::util::ci_eq;
+use crate::logging::log_event;
 use crate::state::{Player, RuntimeItem};
 use crate::world::{ItemType, WorldData};
 
@@ -97,6 +99,16 @@ pub(crate) fn record_kill_for_quests(
             continue;
         }
         prog.counter += 1;
+        log_event(
+            "QUEST_PROGRESS",
+            &player.username,
+            json!({
+                "quest": q.id.as_str(),
+                "stage": stage_num,
+                "kills": prog.counter,
+                "needed": count,
+            }),
+        );
         notices.push(format!("[QUEST] {} {}/{}", q.name, prog.counter, count));
         events.push_str(&format!(
             "EVT QUEST_UPDATE {} {} {}\n",
@@ -168,6 +180,17 @@ pub(crate) fn reward_quest(
         msg.push_str(&format!(" (+{} EXP)", xp));
     }
 
+    log_event(
+        "QUEST_COMPLETE",
+        &player.username,
+        json!({
+            "quest": q.id.as_str(),
+            "item": q.reward_item.as_ref().map(|id| id.as_str()),
+            "items": q.reward_items.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            "gold": q.reward_gold,
+            "exp": q.reward_exp,
+        }),
+    );
     msg
 }
 
@@ -214,10 +237,16 @@ pub(crate) fn advance_quest_stage(
     player: &mut crate::state::Player,
     tx: &Sender<GlobalEvent>,
 ) {
+    let username = player.username.clone();
     if let Some(prog) = quest_progress_for_mut(player, quest_id) {
         prog.stage = prog.stage.next();
         prog.counter = 0;
         let stage_wire = prog.stage.to_wire();
+        log_event(
+            "QUEST_PROGRESS",
+            &username,
+            json!({"quest": quest_id.as_str(), "stage": stage_wire}),
+        );
         to_player(
             tx,
             format!("EVT QUEST_UPDATE {} {} 0\n", quest_id, stage_wire),
@@ -242,6 +271,14 @@ pub(crate) fn start_quest(
     let mut prog = QuestProgress::new(quest.id.clone());
     prog.stage = QuestStage::Stage(1);
     player.quest_progress.push(prog);
+    log_event(
+        "QUEST_START",
+        &player.username,
+        json!({
+            "quest": quest.id.as_str(),
+            "giver": quest.giver_id.as_ref().map(|id| id.as_str()),
+        }),
+    );
     to_player(tx, format!("EVT QUEST_UPDATE {} 1 0\n", quest.id), addr);
 }
 

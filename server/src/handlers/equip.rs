@@ -1,5 +1,6 @@
 //! `EQUIP` / `UNEQUIP` and the conversion catalog item -> equipped weapon/armor.
 
+use serde_json::json;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 
@@ -10,6 +11,7 @@ use crate::handlers::player_events::{
     get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event,
 };
 use crate::handlers::util::ci_eq;
+use crate::logging::log_event;
 use crate::state::ServerState;
 use crate::world::{Item as CatalogItem, WorldData};
 
@@ -72,6 +74,11 @@ pub(crate) fn handle_equip(
     };
 
     if slot == "medaillon" {
+        log_event(
+            "EQUIP",
+            &player.username,
+            json!({"item_id": item.id, "slot": slot}),
+        );
         // The medaillon leaves the inventory; a previously equipped one goes back to it.
         let old_id = player.equipped_medaillon_id.replace(item.id.clone());
         player.inventory.remove_one(&item.id);
@@ -91,6 +98,11 @@ pub(crate) fn handle_equip(
     }
 
     if slot == "weapon" {
+        log_event(
+            "EQUIP",
+            &player.username,
+            json!({"item_id": item.id, "slot": slot}),
+        );
         let old = player.equipement.weapon.take();
         player.equipement.weapon = Some(make_weapon(item));
         if let Some(old) = old {
@@ -106,6 +118,11 @@ pub(crate) fn handle_equip(
             get_char_stats_event_with_world(player, world)
         )
     } else if let Some(slot_ref) = player.equipement.armor_slot_mut(&slot) {
+        log_event(
+            "EQUIP",
+            &player.username,
+            json!({"item_id": item.id, "slot": slot}),
+        );
         let old = slot_ref.take();
         *slot_ref = Some(make_armor(item));
         if let Some(old) = old {
@@ -137,6 +154,11 @@ pub(crate) fn handle_unequip(
     // Medaillon unequip: it goes back to the inventory.
     if let Some(mid) = player.equipped_medaillon_id.clone() {
         if ci_eq(mid.as_str(), &cible) {
+            log_event(
+                "UNEQUIP",
+                &player.username,
+                json!({"item_id": mid, "slot": "medaillon"}),
+            );
             player.equipped_medaillon_id = None;
             player.inventory.add(mid, ItemBucket::Item);
             return format!(
@@ -156,6 +178,11 @@ pub(crate) fn handle_unequip(
     let Some((slot, id, name)) = found else {
         return errors::ITEM_NOT_EQUIPPED.to_string();
     };
+    log_event(
+        "UNEQUIP",
+        &player.username,
+        json!({"item_id": id, "slot": slot}),
+    );
     if slot == "weapon" {
         player.equipement.weapon = None;
         player.inventory.add(id, ItemBucket::Weapon);

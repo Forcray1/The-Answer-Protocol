@@ -10,6 +10,7 @@ use crate::errors;
 use crate::events::GlobalEvent;
 use crate::handlers::quest_core::{group_item_ids, quest_progress_for, start_quest};
 use crate::handlers::util::ci_eq;
+use crate::logging::log_event;
 use crate::state::ServerState;
 use crate::world::WorldData;
 
@@ -289,6 +290,11 @@ pub(crate) fn handle_quest(
         (None, Some(quest)) => (*quest, "active"),
         (None, None) => return errors::NO_QUEST_AVAILABLE.to_string(),
     };
+    log_event(
+        "QUEST_REQUEST",
+        &player.username,
+        json!({"npc": npc.id.as_str(), "quest": quest.id.as_str(), "status": status}),
+    );
     if status == "available" {
         start_quest(addr, quest, player, tx);
     }

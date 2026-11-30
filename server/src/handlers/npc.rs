@@ -18,6 +18,7 @@ use crate::handlers::quest_core::{advance_quest_stage, complete_staged_quest, st
 use crate::handlers::quest_talk::resolve_talk_quests;
 use crate::handlers::shop::shop_event;
 use crate::handlers::util::ci_eq;
+use crate::logging::log_event;
 use crate::state::ServerState;
 use crate::world::WorldData;
 
@@ -145,6 +146,16 @@ pub(crate) fn handle_talk(
     let Some(player) = state.players.get(&addr) else {
         return errors::NOT_CONNECTED.to_string();
     };
+
+    log_event(
+        "TALK",
+        &player.username,
+        json!({
+            "npc": npc.id.as_str(),
+            "role": npc.role,
+            "room": current_room_id.as_str(),
+        }),
+    );
 
     // ── 2. Quest resolution (legacy: DeliverItem / TalkToNpc) ──────────
     if npc.id == domain::NpcId::from("Temple_guard") {
@@ -335,6 +346,16 @@ pub(crate) fn handle_answer(
     match matching_quest {
         None => errors::NO_PENDING_ANSWER.to_string(),
         Some((quest_id, is_last, expected, wrong_answer_cfg)) => {
+            let player_name = player.username.clone();
+            log_event(
+                "ANSWER",
+                &player_name,
+                json!({
+                    "npc": npc_id,
+                    "quest": quest_id.as_str(),
+                    "correct": ci_eq(&answer, &expected),
+                }),
+            );
             if !ci_eq(&answer, &expected) {
                 // Wrong answer: apply on_wrong_answer behaviour if defined.
                 let mut out = String::new();
@@ -346,6 +367,11 @@ pub(crate) fn handle_answer(
                         } else {
                             return errors::NOT_CONNECTED.to_string();
                         }
+                        log_event(
+                            "QUEST_RESET",
+                            &player_name,
+                            json!({"quest": quest_id.as_str()}),
+                        );
                         to_player(tx, format!("EVT QUEST_RESET {}\n", quest_id), addr);
                     }
                     if !cfg.dialogue.is_empty() {

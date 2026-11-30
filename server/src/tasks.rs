@@ -4,11 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use domain::RoomId;
+use serde_json::json;
 use tokio::sync::broadcast::Sender;
 use tokio::sync::Mutex;
 
 use crate::events::{to_room, GlobalEvent};
 use crate::handlers::{npc_spawn_event, save_player_to_db};
+use crate::logging::{self, log_event};
 use crate::persistence::save_world_state;
 use crate::state::ServerState;
 use crate::world::WorldData;
@@ -31,6 +33,11 @@ pub fn spawn_respawn_loop(
                 for (npc_id, room_id) in respawned {
                     if let Some(npc) = world.npc_by_id(&npc_id) {
                         let hp = guard.npc_hps.get(&npc_id).copied().unwrap_or(npc.hp);
+                        log_event(
+                            "NPC_RESPAWN",
+                            "server",
+                            json!({"npc": npc_id.as_str(), "room": room_id.as_str(), "hp": hp}),
+                        );
                         events_to_emit.push((room_id.clone(), npc_spawn_event(npc, hp)));
                     }
                 }
@@ -58,6 +65,12 @@ pub fn spawn_shutdown_handler(state: Arc<Mutex<ServerState>>, pool: DbPool) {
             }
             save_world_state(&room_items, "world.yaml");
             println!("[SERVER] All data saved. Goodbye.");
+            log_event(
+                "SERVER_STOP",
+                "server",
+                json!({"players_saved": players_to_save.len()}),
+            );
+            logging::flush();
             std::process::exit(0);
         }
     });

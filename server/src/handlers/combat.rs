@@ -16,6 +16,7 @@ use crate::handlers::outcome::{
 use crate::handlers::player_events::{player_physical_attack_total, player_stats_event};
 use crate::handlers::util::ci_eq;
 use crate::handlers::wire::forced_move_snapshot;
+use crate::logging::log_event;
 use crate::state::{CombatInstance, CombatPhase, ServerState, START_ROOM};
 use crate::world::{Npc, WorldData};
 
@@ -42,6 +43,11 @@ pub fn handle_flee(addr: SocketAddr, state: &mut ServerState, tx: &Sender<Global
     let room = player.current_room.clone();
     let username = player.username.clone();
     let success = rand::thread_rng().gen_range(0..100) < 75;
+    log_event(
+        "FLEE",
+        &username,
+        json!({"room": room.as_str(), "success": success}),
+    );
 
     if success {
         if let Some(player) = state.players.get_mut(&addr) {
@@ -72,6 +78,11 @@ pub(crate) fn start_combat(addr: SocketAddr, npc: &Npc, state: &mut ServerState)
     player.combat = CombatState::InCombat {
         target: npc.id.clone(),
     };
+    log_event(
+        "COMBAT_START",
+        &player.username,
+        json!({"npc": npc.id.as_str(), "room": room.as_str()}),
+    );
     state.active_combats.insert(
         addr,
         CombatInstance {
@@ -189,6 +200,7 @@ pub(crate) fn handle_stunned_turn(
         Some(format!(
             "{}EVT COMBAT STUN {}\nEVT COMBAT END defeat\n{}{}",
             combat_reply(
+                &player_name,
                 0,
                 monster_hp_left,
                 0,
@@ -207,6 +219,7 @@ pub(crate) fn handle_stunned_turn(
         Some(format!(
             "{}EVT COMBAT STUN {}\nEVT COMBAT STUN_HIT {} {} {}\n{}",
             combat_reply(
+                &player_name,
                 player_hp,
                 monster_hp_left,
                 0,
@@ -361,6 +374,7 @@ pub(crate) fn resolve_attack(
                 format!(
                     "{}EVT COMBAT END defeat\n{}{}",
                     combat_reply(
+                        &player_name,
                         0,
                         monster_hp_left,
                         final_damage,
@@ -375,6 +389,7 @@ pub(crate) fn resolve_attack(
                 format!(
                     "{}EVT COMBAT HIT {} {} {} {}\n{}",
                     combat_reply(
+                        &player_name,
                         player_hp,
                         monster_hp_left,
                         final_damage,

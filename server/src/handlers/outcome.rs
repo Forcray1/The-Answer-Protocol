@@ -160,6 +160,7 @@ pub(crate) fn roll_drops(
                 .map(|i| i.bucket())
                 .unwrap_or(ItemBucket::Item);
             player.inventory.add(drop.item_id.clone(), bucket);
+            log_event("LOOT", &player.username, json!({"item_id": drop.item_id}));
             let nom = world
                 .item_by_id(&drop.item_id)
                 .map(|i| i.name.clone())
@@ -192,7 +193,9 @@ pub(crate) struct KillReward {
 
 /// `OK {...}` reply of every attack. RFC 42TAP requires attacker_hp, target_hp, damage and
 /// status (`combat`, `victory` or `defeat`); `extra` adds our own fields.
+/// Every attack ends here, so this is also where combat results are logged.
 pub(crate) fn combat_reply(
+    player_name: &str,
     attacker_hp: i32,
     target_hp: i32,
     damage: i32,
@@ -208,6 +211,7 @@ pub(crate) fn combat_reply(
     if let (Some(reply), Some(extra)) = (reply.as_object_mut(), extra.as_object()) {
         reply.extend(extra.clone());
     }
+    log_event("COMBAT", player_name, reply.clone());
     format!("OK {}\n", reply)
 }
 
@@ -273,6 +277,7 @@ pub(crate) fn announce_victory(
         events.push_str(&quest_data_event(p, state, world));
     }
     let reply = combat_reply(
+        player_name,
         attacker_hp,
         0,
         damage,

@@ -332,37 +332,50 @@ Quest items are flagged `type: quest`: they cannot be dropped, and picking one u
 
 ## Server Logging
 
-The server logs every event as **one JSON object per line**, with a timestamp, a level, the event name, the player and a `details` object. Lines are written to **stdout** and appended to **`logs.json`** (the file is created next to the server, i.e. in the repository root).
+The server logs every event as **one JSON object per line**, always with the same five fields: `timestamp` (local time with microseconds and time zone, RFC 3339), `level`, `event`, `player` (`anonymous` before login, `server` for the server itself) and `details`.
 
 ```
-{"timestamp":"2026-11-20T14:02:11","level":"INFO","event":"CONNECT","player":"alice","details":{"ip":"127.0.0.1:51234","type":"new"}}
-{"timestamp":"2026-11-20T14:02:15","level":"INFO","event":"COMMAND","player":"alice","details":{"raw":"ATTACK SandMonster"}}
-{"timestamp":"2026-11-20T14:02:15","level":"INFO","event":"RESPONSE","player":"alice","details":{"raw":"ATTACK SandMonster","response":"OK ..."}}
+{"details":{"ip":"127.0.0.1","port":51234,"type":"new"},"event":"CONNECT","level":"INFO","player":"alice","timestamp":"2026-11-30T14:02:11.482913+01:00"}
+{"details":{"addr":"127.0.0.1:51234","raw":"ATTACK Squeletton"},"event":"COMMAND","level":"INFO","player":"alice","timestamp":"2026-11-30T14:02:15.103377+01:00"}
+{"details":{"attacker_hp":99,"damage":8,"damage_taken":1,"status":"combat","target":"Squeletton","target_hp":42},"event":"COMBAT","level":"INFO","player":"alice","timestamp":"2026-11-30T14:02:15.103402+01:00"}
 ```
 
-**Levels.** `INFO` for normal events, `WARN` for `AUTH_FAIL`, `ABUSE_PATTERN` and `INVALID_INPUT`, `ERROR` for `INTERNAL_ERROR` and `DB_ERROR`. Database errors are also printed on stderr (`[DB] ...`).
+**Outputs.** Every line is appended to `logs.json`, in the directory the server is started from (generated at runtime, not versioned). `INFO` and `WARN` lines also go to stdout, and `ERROR` lines to stderr.
 
-**Events logged.**
+**Performance.** The code that logs only puts the line in a queue, because it often holds the lock on the game state. A dedicated thread writes to the disk and to the console, in batches. If nobody reads the console and the queue (16384 lines) fills up, new lines are dropped and counted in a `LOGS_DROPPED` entry: the game is never slowed down. The queue is flushed when the server stops.
 
-| Event                                       | When                                                                                                        |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `CONNECT` / `DISCONNECT`                    | Login (with IP and address, account type new / returning / guest) and logout (`QUIT`, `connection_lost`, `send_failed` or `server_closed`). |
-| `AUTH_FAIL`                                 | Wrong password.                                                                                             |
-| `COMMAND`                                   | **Every** command received, with the player name (or `anonymous` plus the address before login).            |
-| `RESPONSE`                                  | **Every** reply sent back, including error codes. Combat, quest and NPC results are visible in these texts.  |
-| `TAKE`, `DROP`                              | Item movements between inventory and ground.                                                                |
-| `DEATH`                                     | A player killed by a monster (with the killer).                                                             |
-| `BOARD_TAKE`, `BOARD_ABANDON`, `BOARD_COMPLETE` | Quest-board progress.                                                                                   |
-| `INVALID_INPUT`                             | A line was refused (too long, not UTF-8, control character). Only the reason and the size are logged.       |
-| `ABUSE_PATTERN`                             | Suspicious behaviour (see below).                                                                           |
+**Levels.** `INFO` for normal events; `WARN` for refused commands (`RESPONSE` with an error code), `AUTH_FAIL`, `INVALID_INPUT`, `ABUSE_PATTERN`, `EVENTS_LOST`, `UNKNOWN_ROOM`, `NETWORK` and `LOGS_DROPPED`; `ERROR` for our own failures: `DB_ERROR`, `SAVE_ERROR`, `ACCEPT_ERROR`, `SERVER_ERROR`, `INTERNAL_ERROR` (a panic) and `RESPONSE` with a `5xx` code.
 
-Passwords are never logged: `CONNECT alice secret` is written as `CONNECT alice ***`. `logs.json` is generated at runtime and is not versioned.
+**Events.**
 
-The very frequent `POS` commands are not logged, to keep the log readable and the server fast. Writing one line per event is cheap and does not hold the game state lock.
+| Topic       | Events                                                                                                                                                                        |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connections | `CONNECTION_OPENED` / `CONNECTION_CLOSED` for every TCP connection, even without login; `CONNECT` (account type `new`, `returning` or `guest`), `DISCONNECT` and `AUTH_FAIL`. All have the IP address and port. Closing events have the reason: `QUIT`, `connection_lost`, `send_failed` or `server_closed`. |
+| Commands    | `COMMAND` for every command, with its parameters; `RESPONSE` for every reply, with `code` when it is an error.                                                                  |
+| Items       | `TAKE`, `DROP` (with the room and the unique id of the item), `LOOT`, `BUY`, `ITEM_USED`, `ITEM_DELIVERED`, `EQUIP`, `UNEQUIP`.                                                 |
+| NPCs        | `TALK`, `ANSWER`, `QUEST_REQUEST`, `NPC_RESPAWN`.                                                                                                                               |
+| Combat      | `COMBAT_START` (opened with `INTERACT`), `COMBAT` (result of every attack, including victory and defeat), `FLEE`, `DEATH`.                                                      |
+| Quests      | `QUEST_START`, `QUEST_PROGRESS`, `QUEST_COMPLETE` (with the rewards), `QUEST_RESET`; `BOARD_TAKE`, `BOARD_PROGRESS`, `BOARD_COMPLETE`, `BOARD_ABANDON`.                         |
+| Movement    | `MOVE` (from, to).                                                                                                                                                              |
+| Abuse       | `ABUSE_PATTERN`, `INVALID_INPUT`.                                                                                                                                               |
+| Server      | `SERVER_START`, `SERVER_STOP`, `PLAYER_SAVED`, `WORLD_SAVED`, and the warnings and errors above.                                                                                |
 
-**Abuse detection.** The server logs `ABUSE_PATTERN` (level `WARN`) in two cases: `rapid_connections` when one IP opens 5 or more connections within 10 seconds, and `command_flooding` when a connection sends 25 or more commands within 2 seconds (logged at most every 5 seconds). Spam is also limited by cooldowns (`ERR 429 MOVE_COOLDOWN`, `ATTACK_COOLDOWN`, `CHAT_COOLDOWN`).
+`POS` is the one command that is not logged: it is an extension sent several times per second by the GUI. `CONNECTION_CLOSED` gives the total number of lines received. A refused `POS` is logged like any other command.
 
-**Monitoring.** Follow the log live with `tail -f logs.json`; filter with `grep '"event":"AUTH_FAIL"' logs.json` or `jq 'select(.event=="DEATH")' logs.json`. Repeated `AUTH_FAIL` or `ABUSE_PATTERN` entries from one IP indicate guessing or flooding.
+Passwords are never logged: `CONNECT alice secret` is written as `CONNECT alice ***`. For a line refused with `INVALID_INPUT` only the reason and the size are logged, never the content.
+
+**Abuse detection.** `ABUSE_PATTERN` is logged in two cases: `rapid_connections` when one IP opens 5 or more connections within 10 seconds, and `command_flooding` when a connection sends 25 or more commands within 2 seconds (logged at most every 5 seconds). Spam is also limited by cooldowns (`ERR 429 MOVE_COOLDOWN`, `ATTACK_COOLDOWN`, `CHAT_COOLDOWN`).
+
+**Monitoring.** Follow the log live with `tail -f logs.json`, or filter it with `jq`:
+
+```
+jq -c 'select(.level != "INFO")' logs.json                          # every problem
+jq -c 'select(.event == "COMBAT" and .player == "alice")' logs.json # alice's fights
+jq -r 'select(.event == "ABUSE_PATTERN" or .event == "AUTH_FAIL")
+       | [.timestamp, .event, .player, (.details.ip // .details.addr)] | @tsv' logs.json
+```
+
+Repeated `AUTH_FAIL`, `INVALID_INPUT` or `ABUSE_PATTERN` entries from one IP indicate guessing or flooding.
 
 ## Testing
 

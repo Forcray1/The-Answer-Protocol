@@ -1,5 +1,6 @@
 //! Quest progress triggered by talking to an NPC.
 
+use serde_json::json;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
@@ -11,8 +12,23 @@ use crate::events::GlobalEvent;
 use crate::handlers::quest_core::{
     advance_quest_stage, complete_legacy_quest, complete_staged_quest,
 };
-use crate::state::ServerState;
-use crate::world::{Npc, WorldData};
+use crate::logging::log_event;
+use crate::state::{Player, ServerState};
+use crate::world::{Npc, Quest, WorldData};
+
+/// Logs an item handed over to an NPC for a quest.
+fn log_delivery(player: &Player, npc: &Npc, quest: &Quest, item: &ItemId, count: u32) {
+    log_event(
+        "ITEM_DELIVERED",
+        &player.username,
+        json!({
+            "item_id": item,
+            "count": count,
+            "npc": npc.id.as_str(),
+            "quest": quest.id.as_str(),
+        }),
+    );
+}
 
 /// Completes or advances every quest that talking to `npc` resolves.
 /// Returns the reward messages and the ids of the quests completed by this conversation
@@ -65,6 +81,7 @@ pub(crate) fn resolve_talk_quests(
                             // Remove item from inventory and advance
                             let item_id = item.clone();
                             player.inventory.remove_one(&item_id);
+                            log_delivery(player, npc, q, &item_id, 1);
                             let is_last = q.stages.iter().all(|s| s.stage <= stage_num);
                             if is_last {
                                 quest_msgs.push(complete_staged_quest(addr, q, player, world, tx));
@@ -86,6 +103,7 @@ pub(crate) fn resolve_talk_quests(
             crate::world::QuestObjective::DeliverItem { item, to } => {
                 if &npc.id == to && player.inventory.contains(item) {
                     player.inventory.remove_one(item);
+                    log_delivery(player, npc, q, item, 1);
                     quest_msgs.push(complete_legacy_quest(addr, q, player, world, tx));
                     completed_now.push(q.id.clone());
                 }
@@ -106,6 +124,7 @@ pub(crate) fn resolve_talk_quests(
                         for _ in 0..needed {
                             player.inventory.remove_one(&id);
                         }
+                        log_delivery(player, npc, q, &id, needed);
                     }
                     quest_msgs.push(complete_legacy_quest(addr, q, player, world, tx));
                     completed_now.push(q.id.clone());
@@ -128,6 +147,7 @@ pub(crate) fn resolve_talk_quests(
                         && player.inventory.contains(legacy_target)
                     {
                         player.inventory.remove_one(legacy_target);
+                        log_delivery(player, npc, q, legacy_target, 1);
                         quest_msgs.push(complete_legacy_quest(addr, q, player, world, tx));
                         completed_now.push(q.id.clone());
                     }

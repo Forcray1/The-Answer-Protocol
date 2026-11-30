@@ -12,6 +12,7 @@ use crate::errors;
 use crate::events::{to_room, GlobalEvent};
 use crate::handlers::quest_core::quest_item_collected;
 use crate::handlers::wire::{presence_roster_line, room_snapshot, wire_room_id};
+use crate::logging::log_event;
 use crate::state::ServerState;
 use crate::world::WorldData;
 
@@ -145,6 +146,11 @@ pub(crate) fn handle_move(
         (old_room, next_room, username, skin, px, py)
     };
 
+    log_event(
+        "MOVE",
+        &username,
+        json!({"from": old_room.as_str(), "to": next_room.as_str()}),
+    );
     to_room(
         tx,
         Some(addr),

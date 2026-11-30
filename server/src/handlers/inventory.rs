@@ -120,7 +120,11 @@ pub(crate) fn handle_take(
     }
 
     player.inventory.add(item.id.clone(), item.bucket());
-    log_event("TAKE", &player.username, json!({"item_id": item.id}));
+    log_event(
+        "TAKE",
+        &player.username,
+        json!({"item_id": item.id, "uid": uid, "room": current_room_id.as_str()}),
+    );
     let mut quest_events = String::new();
     for q in &world.world.quests {
         if let crate::world::QuestObjective::FetchItem { item: target_id } = &q.objective {
@@ -129,6 +133,11 @@ pub(crate) fn handle_take(
                 if let Some(xp) = q.reward_exp {
                     player.add_xp_with_world(xp, world);
                 }
+                log_event(
+                    "QUEST_COMPLETE",
+                    &player.username,
+                    json!({"quest": q.id.as_str(), "exp": q.reward_exp}),
+                );
                 quest_events.push_str(&format!("EVT QUEST_UPDATE {} completed 0\n", q.id));
             }
         }
@@ -189,7 +198,11 @@ pub(crate) fn handle_drop(
                     pos_x: drop_x,
                     pos_y: drop_y,
                 });
-            log_event("DROP", &player.username, json!({"item_id": item_id}));
+            log_event(
+                "DROP",
+                &player.username,
+                json!({"item_id": item_id, "uid": uid, "room": current_room_id.as_str()}),
+            );
             to_room(
                 tx,
                 Some(addr),
@@ -257,6 +270,11 @@ pub(crate) fn handle_use(
     let old_hp = player.hp;
     player.hp = (player.hp + heal_amount).min(player.max_hp);
     let actual_heal = player.hp - old_hp;
+    log_event(
+        "ITEM_USED",
+        &player.username,
+        json!({"item_id": item_def.id, "healed": actual_heal, "hp": player.hp}),
+    );
     let stats_evt = player_stats_event(player);
     let inv_evt = get_inv_data_event(player, world);
     to_player(tx, format!("{}{}", stats_evt, inv_evt), addr);

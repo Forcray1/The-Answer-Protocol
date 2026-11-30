@@ -108,6 +108,16 @@ pub fn process_board_quest_kill(
     if let Some(slot) = state.board_quests.player_slot_mut(player_name) {
         if slot.matches_mob(mob_id) {
             slot.kills_done += 1;
+            log_event(
+                "BOARD_PROGRESS",
+                player_name,
+                serde_json::json!({
+                    "slot": slot.slot_id + 1,
+                    "mob": slot.mob_name,
+                    "kills": slot.kills_done,
+                    "needed": slot.kill_count,
+                }),
+            );
             if slot.kills_done >= slot.kill_count {
                 completed_slot_idx = Some(slot.slot_id);
                 gold_reward = slot.gold_reward;

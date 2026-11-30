@@ -20,7 +20,7 @@ use crate::commands::GameCommand;
 use crate::events::{player_count_event, to_all, to_room, GlobalEvent};
 use crate::handlers::{process_command, process_connect, remove_group_member, save_player_to_db};
 use crate::input::{read_input, Input, Rejection};
-use crate::logging::{log_event, redact_command};
+use crate::logging::{log_event, log_response, log_warn, redact_command};
 use crate::state::ServerState;
 use crate::world::WorldData;
 use crate::DbPool;
@@ -78,14 +78,22 @@ fn detect_dead_peer(socket: &TcpStream) {
         .with_interval(KEEPALIVE_INTERVAL)
         .with_retries(KEEPALIVE_RETRIES);
     if let Err(e) = socket.set_tcp_keepalive(&keepalive) {
-        eprintln!("[NETWORK] TCP keepalive not set: {}", e);
+        log_warn(
+            "NETWORK",
+            "server",
+            json!({"keepalive_not_set": e.to_string()}),
+        );
     }
     // Keepalive does not run while data waits to be acknowledged: this covers that case.
     #[cfg(target_os = "linux")]
     if let Err(e) = socket.set_tcp_user_timeout(Some(
         KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_RETRIES,
     )) {
-        eprintln!("[NETWORK] TCP user timeout not set: {}", e);
+        log_warn(
+            "NETWORK",
+            "server",
+            json!({"user_timeout_not_set": e.to_string()}),
+        );
     }
 }
 
@@ -108,7 +116,7 @@ pub fn note_connection(recent: &mut HashMap<String, VecDeque<Instant>>, ip: &str
     }
     entries.push_back(now);
     if entries.len() >= 5 {
-        log_event(
+        log_warn(
             "ABUSE_PATTERN",
             ip,
             json!({
@@ -153,7 +161,7 @@ fn note_command(
     let should_log = recent.len() >= 25
         && last_flood_log.is_none_or(|t| now.duration_since(t) > Duration::from_secs(5));
     if should_log {
-        log_event(
+        log_warn(
             "ABUSE_PATTERN",
             player.unwrap_or("anonymous"),
             json!({
@@ -192,7 +200,12 @@ async fn disconnect(
     log_event(
         "DISCONNECT",
         &player.username,
-        json!({"reason": cause.reason()}),
+        json!({
+            "ip": addr.ip().to_string(),
+            "port": addr.port(),
+            "reason": cause.reason(),
+            "room": player.current_room.as_str(),
+        }),
     );
     to_room(
         tx,
@@ -247,7 +260,7 @@ fn refuse_line(
     addr: SocketAddr,
 ) -> String {
     let error = rejection.error().to_string();
-    log_event(
+    log_warn(
         "INVALID_INPUT",
         player_name.unwrap_or("anonymous"),
         json!({
@@ -273,13 +286,15 @@ async fn run_line(
     let command = GameCommand::parse(line);
     // Never log the line itself: CONNECT carries a password.
     let logged_line = redact_command(line);
-    match player_name {
-        Some(name) => log_event("COMMAND", name, json!({"raw": logged_line})),
-        None => log_event(
+    let player = player_name.unwrap_or("anonymous");
+    // Position updates come several times per second: they are only counted.
+    let quiet = matches!(command, GameCommand::Pos { .. });
+    if !quiet {
+        log_event(
             "COMMAND",
-            "anonymous",
+            player,
             json!({"addr": addr.to_string(), "raw": logged_line}),
-        ),
+        );
     }
     let (response, should_quit) = match command {
         GameCommand::Connect { username, password } => {
@@ -291,11 +306,9 @@ async fn run_line(
             process_command(addr, other, &mut guard, world, tx)
         }
     };
-    log_event(
-        "RESPONSE",
-        player_name.unwrap_or("anonymous"),
-        json!({"raw": logged_line, "response": response}),
-    );
+    if !quiet {
+        log_response(player, &logged_line, &response);
+    }
     (response, should_quit)
 }
 
@@ -311,16 +324,38 @@ pub async fn handle_client(
     // Send small messages right away instead of letting TCP group them.
     let _ = socket.set_nodelay(true);
     detect_dead_peer(&socket);
+    let opened_at = Instant::now();
+    log_event(
+        "CONNECTION_OPENED",
+        "anonymous",
+        json!({"ip": addr.ip().to_string(), "port": addr.port()}),
+    );
     let (reader, writer) = socket.into_split();
     let (input_rx, reader_task) = spawn_line_reader(reader);
 
     // Whatever ends the session, the player is always removed: no ghost stays in the world.
-    let cause = run_session(addr, &state, &world, &tx, &pool, writer, input_rx, rx).await;
+    let mut lines = 0;
+    let cause = run_session(
+        addr, &state, &world, &tx, &pool, writer, input_rx, rx, &mut lines,
+    )
+    .await;
     disconnect(addr, cause, &state, &pool, &tx).await;
     reader_task.abort();
+    log_event(
+        "CONNECTION_CLOSED",
+        "anonymous",
+        json!({
+            "ip": addr.ip().to_string(),
+            "port": addr.port(),
+            "reason": cause.reason(),
+            "lines_received": lines,
+            "duration_seconds": opened_at.elapsed().as_secs(),
+        }),
+    );
 }
 
 /// Serves one client until its connection ends, and returns why it ended.
+/// `lines` counts the lines received.
 #[allow(clippy::too_many_arguments)]
 async fn run_session(
     addr: SocketAddr,
@@ -331,6 +366,7 @@ async fn run_session(
     mut writer: OwnedWriteHalf,
     mut input_rx: mpsc::Receiver<Input>,
     mut rx: Receiver<GlobalEvent>,
+    lines: &mut u64,
 ) -> Disconnect {
     let mut recent_commands: VecDeque<Instant> = VecDeque::new();
     let mut last_flood_log: Option<Instant> = None;
@@ -345,6 +381,7 @@ async fn run_session(
                 let Some(input) = maybe_input else {
                     return Disconnect::ConnectionLost;
                 };
+                *lines += 1;
 
                 let player_name = {
                     let guard = state.lock().await;
@@ -381,7 +418,11 @@ async fn run_session(
                     }
                     // Too far behind: skip what was lost and keep listening.
                     Err(RecvError::Lagged(missed)) => {
-                        eprintln!("[NETWORK] {} missed {} broadcast events.", addr, missed);
+                        log_warn(
+                            "EVENTS_LOST",
+                            "server",
+                            json!({"addr": addr.to_string(), "missed": missed}),
+                        );
                     }
                     Err(RecvError::Closed) => return Disconnect::ServerClosed,
                 }

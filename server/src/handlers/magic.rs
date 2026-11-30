@@ -151,6 +151,7 @@ pub(crate) fn resolve_magic_attack(
                 format!(
                     "{}EVT COMBAT END defeat\n{}{}",
                     combat_reply(
+                        &player_name,
                         0,
                         monster_hp_left,
                         final_damage,
@@ -165,6 +166,7 @@ pub(crate) fn resolve_magic_attack(
                 format!(
                     "{}EVT COMBAT HIT {} {} {} {}\n{}",
                     combat_reply(
+                        &player_name,
                         player_hp,
                         monster_hp_left,
                         final_damage,
