@@ -7,7 +7,8 @@ use std::sync::Arc;
 use tokio::sync::broadcast::Sender;
 use tokio::sync::Mutex;
 
-use domain::{xp_required_for_level, ItemBucket, ItemId, RoomId};
+use domain::quest::QuestProgress;
+use domain::{xp_required_for_level, ItemBucket, ItemId, QuestId, RoomId};
 
 use crate::errors;
 use crate::events::{player_count_event, to_all, to_room, GlobalEvent};
@@ -15,6 +16,7 @@ use crate::handlers::equip::build_equipement;
 use crate::handlers::player_events::{
     get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event,
 };
+use crate::handlers::quest_log::quest_data_event;
 use crate::handlers::wire::{
     presence_roster_line, room_item_roster, room_mob_roster, room_presence_roster,
 };
@@ -52,6 +54,7 @@ pub async fn save_player_to_db(pool: &DbPool, player: &Player) {
         &inventory,
         &equipment,
         &player.completed_quests,
+        &player.quest_progress,
         &player.skin,
         player.pos_x as f64,
         player.pos_y as f64,
@@ -73,6 +76,28 @@ pub async fn save_player_to_db(pool: &DbPool, player: &Player) {
     } else {
         log_event("PLAYER_SAVED", &player.username, json!({}));
     }
+}
+
+/// Saved progress that still makes sense: world.yaml may have changed since it was saved.
+fn valid_progress(
+    saved: Vec<QuestProgress>,
+    completed: &[QuestId],
+    world: &WorldData,
+) -> Vec<QuestProgress> {
+    saved
+        .into_iter()
+        .filter(|progress| {
+            let Some(stage) = progress.stage.stage_num() else {
+                return false;
+            };
+            !completed.contains(&progress.quest_id)
+                && world.world.quests.iter().any(|quest| {
+                    quest.id == progress.quest_id
+                        && (quest.stages.is_empty()
+                            || quest.stages.iter().any(|s| s.stage == stage))
+                })
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -175,6 +200,8 @@ pub async fn process_connect(
         player.money = data.money;
         player.inventory = data.inventory;
         player.completed_quests = data.completed_quests;
+        player.quest_progress =
+            valid_progress(data.quest_progress, &player.completed_quests, world);
         player.equipement = build_equipement(world, &data.equipment);
         player.skin = data.skin;
         player.stat_points = data.stat_points;
@@ -222,7 +249,7 @@ pub async fn process_connect(
             .map(|(x, y)| format!(" pos={},{}", x as i64, y as i64))
             .unwrap_or_default();
         return format!(
-            "OK connected\nEVT SESSION skin={} name={} room={}{}\n{}{}{}EVT PLAYER_STATS {} {} {} {} {}\nEVT GOLD {}\nEVT STAT_POINTS {}\n{}{}{}",
+            "OK connected\nEVT SESSION skin={} name={} room={}{}\n{}{}{}EVT PLAYER_STATS {} {} {} {} {}\nEVT GOLD {}\nEVT STAT_POINTS {}\n{}{}{}{}",
             skin, pseudo, enter_room, pos_str,
             room_presence_roster(addr, &guard, &enter_room),
             room_mob_roster(&enter_room, &guard, world),
@@ -232,6 +259,7 @@ pub async fn process_connect(
             get_inv_data_event(p, world),
             get_equip_data_event(p, world),
             get_char_stats_event_with_world(p, world),
+            quest_data_event(p, &guard, world),
         );
     }
 

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use domain::quest::QuestProgress;
 use domain::{Inventory, ItemId, QuestId, RoomId};
 use sqlx::SqlitePool;
 
@@ -34,9 +35,9 @@ pub async fn load_player(
     .fetch_optional(pool)
     .await?;
 
-    // Load base stats separately to avoid tuple-size limits in sqlx.
-    let stats_row: Option<(i32, i32, i32, i32, i32)> = sqlx::query_as(
-        "SELECT base_damage, base_defense, base_spe_dmg, base_spe_def, base_max_hp
+    // Load base stats and quest progress separately to avoid tuple-size limits in sqlx.
+    let stats_row: Option<(i32, i32, i32, i32, i32, String)> = sqlx::query_as(
+        "SELECT base_damage, base_defense, base_spe_dmg, base_spe_def, base_max_hp, quest_progress
          FROM players WHERE username = ?",
     )
     .bind(username)
@@ -70,8 +71,10 @@ pub async fn load_player(
                 _ => None,
             };
 
-            let (base_damage, base_defense, base_spe_dmg, base_spe_def, base_max_hp) =
-                stats_row.unwrap_or((0, 0, 0, 0, 0));
+            let (base_damage, base_defense, base_spe_dmg, base_spe_def, base_max_hp, progress_json) =
+                stats_row.unwrap_or_default();
+            let quest_progress: Vec<QuestProgress> =
+                serde_json::from_str(&progress_json).unwrap_or_default();
 
             Ok(Some(PlayerData {
                 hp,
@@ -82,6 +85,7 @@ pub async fn load_player(
                 inventory,
                 equipment,
                 completed_quests,
+                quest_progress,
                 skin,
                 position,
                 stat_points,
@@ -109,6 +113,7 @@ pub async fn save_player(
     inventory: &Inventory,
     equipment: &HashMap<String, ItemId>,
     completed_quests: &Vec<QuestId>,
+    quest_progress: &[QuestProgress],
     skin: &str,
     pos_x: f64,
     pos_y: f64,
@@ -122,11 +127,12 @@ pub async fn save_player(
     let inv_json = serde_json::to_string(inventory).unwrap_or_default();
     let equip_json = serde_json::to_string(equipment).unwrap_or_default();
     let quests_json = serde_json::to_string(completed_quests).unwrap_or_default();
+    let progress_json = serde_json::to_string(quest_progress).unwrap_or_default();
 
     sqlx::query(
         "UPDATE players
          SET hp = ?, exp = ?, level = ?, money = ?, current_room = ?,
-             inventory = ?, equipment = ?, completed_quests = ?, skin = ?,
+             inventory = ?, equipment = ?, completed_quests = ?, quest_progress = ?, skin = ?,
              pos_x = ?, pos_y = ?, stat_points = ?,
              base_damage = ?, base_defense = ?, base_spe_dmg = ?, base_spe_def = ?, base_max_hp = ?
          WHERE username = ?",
@@ -139,6 +145,7 @@ pub async fn save_player(
     .bind(&inv_json)
     .bind(&equip_json)
     .bind(&quests_json)
+    .bind(&progress_json)
     .bind(skin)
     .bind(pos_x)
     .bind(pos_y)

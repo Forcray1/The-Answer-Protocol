@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use domain::quest::QuestProgress;
 use domain::{Inventory, ItemId, QuestId, RoomId};
 
 pub struct PlayerData {
@@ -12,6 +13,8 @@ pub struct PlayerData {
     /// slot ("chest", "weapon"…) -> id of the equipped item.
     pub equipment: HashMap<String, ItemId>,
     pub completed_quests: Vec<QuestId>,
+    /// Quests in progress, with their stage and counter.
+    pub quest_progress: Vec<QuestProgress>,
     pub skin: String,
     /// Last position (x, y) in the room. `None` if never saved
     /// (new player): client falls back to its spawn point.

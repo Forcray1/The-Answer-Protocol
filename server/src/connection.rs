@@ -174,7 +174,9 @@ fn note_command(
     }
 }
 
-/// Removes the player (from the world and from its group), saves it and tells the others.
+/// Saves the player, removes it (from the world and from its group) and tells the others.
+/// It is saved first: its name is free as soon as it is removed, and a client that comes back
+/// at once must not load older data.
 /// Does nothing if the connection never got past `CONNECT`.
 async fn disconnect(
     addr: SocketAddr,
@@ -183,6 +185,10 @@ async fn disconnect(
     pool: &DbPool,
     tx: &Sender<GlobalEvent>,
 ) {
+    let leaving = state.lock().await.players.get(&addr).cloned();
+    if let Some(player) = &leaving {
+        save_player_to_db(pool, player).await;
+    }
     let (removed_player, player_count) = {
         let mut guard = state.lock().await;
         let removed = guard.remove_player(addr);
@@ -196,7 +202,6 @@ async fn disconnect(
     let Some(player) = removed_player else {
         return;
     };
-    save_player_to_db(pool, &player).await;
     log_event(
         "DISCONNECT",
         &player.username,

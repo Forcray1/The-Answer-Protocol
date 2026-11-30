@@ -8,7 +8,8 @@
 //!
 //! Persistence uses the strong types of the `domain` crate (Inventory, ItemId, QuestId,
 //! RoomId). JSON columns store: the full inventory (3 bags) as one object, the equipment as
-//! a slot -> id map, and the completed quests as an id list.
+//! a slot -> id map, the completed quests as an id list, and the quests in progress as a list
+//! of {quest_id, stage, counter}.
 
 mod auth;
 mod init;
