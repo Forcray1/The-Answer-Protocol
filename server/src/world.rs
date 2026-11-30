@@ -352,7 +352,45 @@ impl WorldData {
         Ok(())
     }
 
+    /// A quest dialogue must be about an existing quest and one of its stages.
+    fn validate_quest_dialogue(&self, npc: &Npc, block: &QuestDialogue) -> Result<(), String> {
+        let Some(quest) = self.world.quests.iter().find(|q| q.id == block.quest_id) else {
+            return Err(format!(
+                "NPC '{}' has a dialogue for unknown quest '{}'.",
+                npc.id, block.quest_id
+            ));
+        };
+        let stage = block.stage;
+        // 0 = not started, 254 = just completed, 255 = completed, 256 = completed, special item.
+        let known = matches!(stage, 0 | 254..=256)
+            || quest.stages.iter().any(|s| s.stage == stage)
+            || (quest.stages.is_empty() && stage == 1);
+        if known {
+            Ok(())
+        } else {
+            Err(format!(
+                "NPC '{}' has a dialogue for unknown stage {} of quest '{}'.",
+                npc.id, stage, quest.id
+            ))
+        }
+    }
+
+    /// Ids are how everything refers to everything: they must be unique.
+    fn validate_unique<'a>(kind: &str, ids: impl Iterator<Item = &'a str>) -> Result<(), String> {
+        let mut seen = HashSet::new();
+        for id in ids {
+            if !seen.insert(id) {
+                return Err(format!("{kind} '{id}' is defined twice."));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
+        Self::validate_unique("Item", self.world.items.iter().map(|i| i.id.as_str()))?;
+        Self::validate_unique("NPC", self.world.npcs.iter().map(|n| n.id.as_str()))?;
+        Self::validate_unique("Quest", self.world.quests.iter().map(|q| q.id.as_str()))?;
+
         let item_ids: HashSet<_> = self
             .world
             .items
@@ -405,6 +443,17 @@ impl WorldData {
                         npc.id, drop.item_id
                     ));
                 }
+            }
+            for entry in &npc.shop {
+                if !item_ids.contains(&entry.item_id) {
+                    return Err(format!(
+                        "NPC '{}' sells unknown item '{}'.",
+                        npc.id, entry.item_id
+                    ));
+                }
+            }
+            for block in &npc.quest_dialogues {
+                self.validate_quest_dialogue(npc, block)?;
             }
         }
 
@@ -462,5 +511,75 @@ impl WorldData {
         data.validate()
             .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
         Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WorldData;
+
+    const WORLD: &str = include_str!("../../world.yaml");
+
+    /// Validates world.yaml after replacing the first `from` with `to`.
+    fn check(from: &str, to: &str) -> Result<(), String> {
+        assert!(WORLD.contains(from), "{from:?} is not in world.yaml");
+        let text = WORLD.replacen(from, to, 1);
+        let world: WorldData = serde_yaml::from_str(&text).map_err(|e| e.to_string())?;
+        world.validate()
+    }
+
+    #[test]
+    fn accepts_the_real_world() {
+        assert_eq!(check("world:", "world:"), Ok(()));
+    }
+
+    #[test]
+    fn rejects_every_kind_of_broken_reference() {
+        for (from, to, error) in [
+            ("south: Wild3", "south: Nowhere", "unknown room 'Nowhere'"),
+            ("- Squeletton1\n", "- Ghost\n", "unknown NPC 'Ghost'"),
+            ("- PMsword\n", "- Nothing\n", "unknown item 'Nothing'"),
+            ("item_id: graal", "item_id: cup", "drops unknown item 'cup'"),
+            (
+                "item_id: steel_sword",
+                "item_id: spoon",
+                "sells unknown item 'spoon'",
+            ),
+            (
+                "quest_id: quest_dory",
+                "quest_id: lost",
+                "unknown quest 'lost'",
+            ),
+            (
+                "giver_id: Dory",
+                "giver_id: Nobody",
+                "unknown giver NPC 'Nobody'",
+            ),
+            (
+                "reward_item: bone_armor",
+                "reward_item: hat",
+                "rewards unknown item 'hat'",
+            ),
+            (
+                "- id: diamond",
+                "- id: bone",
+                "Item 'bone' is defined twice",
+            ),
+        ] {
+            let result = check(from, to);
+            assert!(
+                result.as_ref().is_err_and(|e| e.contains(error)),
+                "{to}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_dialogue_for_a_missing_stage() {
+        let result = check(
+            "quest_id: quest_dory\n      stage: 1",
+            "quest_id: quest_dory\n      stage: 7",
+        );
+        assert!(result.is_err_and(|e| e.contains("unknown stage 7")));
     }
 }

@@ -75,7 +75,9 @@ fn login_ui_system(
                         ui.end_row();
                     });
 
-                ui.add_space(20.0);
+                ui.add_space(6.0);
+                ui.small("Without a password you play as a guest.");
+                ui.add_space(14.0);
                 if ui.button("Connect").clicked() {
                     send_login(&login_data, &sender);
                 }
@@ -85,12 +87,22 @@ fn login_ui_system(
 }
 
 fn send_login(login_data: &LoginData, sender: &NetworkSender) {
-    if !login_data.username.is_empty() && !login_data.password.is_empty() {
-        let _ = sender.0.send(format!(
-            "CONNECT {} {}\n",
-            login_data.username, login_data.password
-        ));
+    if let Some(command) = connect_command(&login_data.username, &login_data.password) {
+        let _ = sender.0.send(command);
     }
+}
+
+/// `CONNECT <name>` (RFC syntax, guest session on our server), or with the password that our
+/// server accepts after the name.
+fn connect_command(username: &str, password: &str) -> Option<String> {
+    let name = username.trim();
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    Some(match password.trim() {
+        "" => format!("CONNECT {name}\n"),
+        password => format!("CONNECT {name} {password}\n"),
+    })
 }
 
 /// Readable text for the errors a login can answer.
@@ -121,5 +133,23 @@ fn handle_login_responses(
                 login_data.error_msg = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connect_command;
+
+    #[test]
+    fn builds_the_connect_command() {
+        let command = |name, password| connect_command(name, password);
+        assert_eq!(command("alice", "").as_deref(), Some("CONNECT alice\n"));
+        assert_eq!(command(" alice ", " ").as_deref(), Some("CONNECT alice\n"));
+        assert_eq!(
+            command("alice", "pw").as_deref(),
+            Some("CONNECT alice pw\n")
+        );
+        assert_eq!(command("", "pw"), None);
+        assert_eq!(command("two words", "pw"), None);
     }
 }

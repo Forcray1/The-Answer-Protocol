@@ -6,7 +6,7 @@ use crate::combat::{CombatResource, CombatTransitionPhase};
 use crate::command_button::{
     CommandButton, MenuCommand, spawn_command_button, update_command_button_colors,
 };
-use crate::game::GameState;
+use crate::game::{GameState, parse_look};
 use crate::interaction::DialogueState;
 use crate::loading::{RoomTransition, RoomTransitionRequest, TransitionPhase};
 use crate::mob::{GroundItemTarget, InteractableTarget, Mob};
@@ -43,6 +43,8 @@ pub struct CommandMenuState {
     pub lines: Vec<String>,
     /// Server lines received before this time (in seconds) are copied into the answer box.
     pub listen_until: f32,
+    /// Last command sent from the menu.
+    pub last_command: String,
     /// True after a first click on QUIT: the next click really quits.
     pub quit_armed: bool,
 }
@@ -365,10 +367,9 @@ fn run_command(
             None => state.say("Nobody to ask. Walk closer to a quest giver."),
         },
 
-        // ATTACK: the closest enemy. INTERACT is what the E key sends to an enemy: it starts
-        // the fight, then the combat screen sends the attacks.
+        // ATTACK: the closest enemy. The first attack also opens the combat screen.
         MenuCommand::Attack => match closest_target(context, mobs, true) {
-            Some(enemy_id) => send(context, state, &format!("INTERACT {}", enemy_id)),
+            Some(enemy_id) => send(context, state, &format!("ATTACK {}", enemy_id)),
             None => state.say("No enemy within reach. Walk closer to an enemy."),
         },
 
@@ -398,6 +399,7 @@ fn run_command(
 fn send(context: &MenuContext, state: &mut CommandMenuState, command: &str) {
     let _ = context.sender.0.send(format!("{}\n", command));
     state.lines.clear();
+    state.last_command = command.to_string();
     state.listen_until = context.time.elapsed_seconds() + REPLY_WINDOW;
 }
 
@@ -452,6 +454,13 @@ pub(crate) fn capture_replies(
         let line = event.0.trim();
         // `EVT` lines are updates for the other windows, not an answer to a command.
         if line.is_empty() || line.starts_with("EVT") {
+            continue;
+        }
+        // Nor are the replies to the LOOK and INVENTORY the game sends to stay up to date.
+        let is_refresh = (parse_look(line).is_some() && state.last_command != "LOOK")
+            || (line.starts_with("OK [")
+                && !matches!(state.last_command.as_str(), "INVENTORY" | "QUESTS"));
+        if is_refresh {
             continue;
         }
         state.lines.push(line.to_string());

@@ -1,5 +1,4 @@
 use crate::combat::CombatResource;
-use crate::net::NetworkSender;
 use crate::ui::chat::components::{
     ChatInputContainer, ChatInputPrompt, ChatInputText, ChatMessagesArea, ChatShortcutHelpText,
     ChatTabButton, ChatTabText, ChatText, ChatUiRoot, TerminalInputText, TerminalLogText,
@@ -326,7 +325,7 @@ pub(crate) fn setup_chat_ui(mut commands: Commands) {
 
 pub(crate) fn on_enter_ingame(
     mut chat_root_q: Query<&mut Visibility, (With<ChatUiRoot>, Without<TerminalUiRoot>)>,
-    sender: Res<NetworkSender>,
+    mut console: ResMut<ChatConsole>,
     combat: Option<Res<CombatResource>>,
     mut fade_state: ResMut<ChatFadeState>,
 ) {
@@ -339,7 +338,9 @@ pub(crate) fn on_enter_ingame(
         };
     }
     fade_state.reset();
-    let _ = sender.0.send("GROUP\n".to_string());
+    // A new session is never in a group: the server removes disconnected players from theirs.
+    console.in_group = false;
+    console.last_inviter = None;
 }
 
 pub(crate) fn on_exit_ingame(

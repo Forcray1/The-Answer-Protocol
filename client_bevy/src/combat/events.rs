@@ -95,6 +95,11 @@ pub(crate) fn listen_combat_events(
             }
         }
 
+        // The other events only matter inside the combat screen.
+        if !combat.in_combat && combat.phase == CombatTransitionPhase::None {
+            continue;
+        }
+
         // EVT COMBAT HIT <enemy_hp> <max_hp> <dmg_dealt> <dmg_taken>
         if let Some(rest) = line.strip_prefix("EVT COMBAT HIT ") {
             let parts: Vec<&str> = rest.split_whitespace().collect();

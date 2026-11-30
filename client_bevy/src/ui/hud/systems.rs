@@ -67,47 +67,71 @@ pub(crate) fn handle_player_stats(
     mut xp_text_q: Query<&mut Text, (With<XpText>, Without<HpText>)>,
 ) {
     for ev in events.read() {
-        if let Some(data) = ev.0.strip_prefix("EVT PLAYER_STATS ") {
-            let parts: Vec<&str> = data.split_whitespace().collect();
-            if parts.len() >= 5
-                && let (Ok(hp), Ok(max_hp), Ok(xp), Ok(max_xp), Ok(lvl)) = (
-                    parts[0].parse::<i32>(),
-                    parts[1].parse::<i32>(),
-                    parts[2].parse::<i32>(),
-                    parts[3].parse::<i32>(),
-                    parts[4].parse::<i32>(),
-                )
-            {
-                stats.hp = hp;
-                stats.max_hp = max_hp;
-                stats.level = lvl;
+        let Some(update) = read_stats(&ev.0) else {
+            continue;
+        };
+        stats.hp = update.hp;
+        stats.max_hp = update.max_hp;
 
-                // Update HP UI
-                let hp_pct = if max_hp > 0 {
-                    (hp as f32 / max_hp as f32).clamp(0.0, 1.0) * 100.0
-                } else {
-                    0.0
-                };
-                if let Ok(mut style) = hp_fill_q.get_single_mut() {
-                    style.width = Val::Percent(hp_pct);
-                }
-                if let Ok(mut text) = hp_text_q.get_single_mut() {
-                    text.sections[0].value = format!("{}/{}", hp, max_hp);
-                }
+        // Update HP UI
+        let hp_pct = percent(update.hp, update.max_hp);
+        if let Ok(mut style) = hp_fill_q.get_single_mut() {
+            style.width = Val::Percent(hp_pct);
+        }
+        if let Ok(mut text) = hp_text_q.get_single_mut() {
+            text.sections[0].value = format!("{}/{}", update.hp, update.max_hp);
+        }
 
-                // Update XP UI
-                let xp_pct = if max_xp > 0 {
-                    (xp as f32 / max_xp as f32).clamp(0.0, 1.0) * 100.0
-                } else {
-                    0.0
-                };
-                if let Ok(mut style) = xp_fill_q.get_single_mut() {
-                    style.width = Val::Percent(xp_pct);
-                }
-                if let Ok(mut text) = xp_text_q.get_single_mut() {
-                    text.sections[0].value = format!("Lvl {}  {}/{}", lvl, xp, max_xp);
-                }
-            }
+        // Update XP UI
+        let Some((xp, max_xp, level)) = update.experience else {
+            continue;
+        };
+        stats.level = level;
+        if let Ok(mut style) = xp_fill_q.get_single_mut() {
+            style.width = Val::Percent(percent(xp, max_xp));
+        }
+        if let Ok(mut text) = xp_text_q.get_single_mut() {
+            text.sections[0].value = format!("Lvl {}  {}/{}", level, xp, max_xp);
         }
     }
+}
+
+struct StatsUpdate {
+    hp: i32,
+    max_hp: i32,
+    /// XP, XP needed, level: only in our own event.
+    experience: Option<(i32, i32, i32)>,
+}
+
+/// Reads `EVT PLAYER_STATS <hp> <max_hp> <xp> <max_xp> <level>`, or the standard reply to
+/// STATUS (`OK {"hp":80,"max_hp":100,...}`).
+fn read_stats(line: &str) -> Option<StatsUpdate> {
+    if let Some(data) = line.strip_prefix("EVT PLAYER_STATS ") {
+        let numbers: Vec<i32> = data
+            .split_whitespace()
+            .map_while(|n| n.parse().ok())
+            .collect();
+        let [hp, max_hp, xp, max_xp, level, ..] = numbers.as_slice() else {
+            return None;
+        };
+        return Some(StatsUpdate {
+            hp: *hp,
+            max_hp: *max_hp,
+            experience: Some((*xp, *max_xp, *level)),
+        });
+    }
+    let reply: serde_json::Value = serde_json::from_str(line.strip_prefix("OK ")?).ok()?;
+    let int = |key: &str| i32::try_from(reply.get(key)?.as_i64()?).ok();
+    Some(StatsUpdate {
+        hp: int("hp")?,
+        max_hp: int("max_hp")?,
+        experience: None,
+    })
+}
+
+fn percent(value: i32, max: i32) -> f32 {
+    if max <= 0 {
+        return 0.0;
+    }
+    (value as f32 / max as f32).clamp(0.0, 1.0) * 100.0
 }

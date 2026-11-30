@@ -95,18 +95,22 @@ pub(crate) fn start_combat(addr: SocketAddr, npc: &Npc, state: &mut ServerState)
         },
     );
 
-    let current_hp = state.npc_hps.get(&npc.id).copied().unwrap_or(npc.hp);
-    let bg_index = get_combat_bg_for_room(&room);
-    let combat_sprite = npc.combat_sprite();
-
     format!(
-        "OK combat={}\nEVT COMBAT START {} {} {} {} {} {}\n",
+        "OK combat={}\n{}",
         npc.id,
+        combat_start_event(npc, &room, state)
+    )
+}
+
+/// `EVT COMBAT START`: what the GUI needs to open its combat screen.
+fn combat_start_event(npc: &Npc, room: &RoomId, state: &ServerState) -> String {
+    format!(
+        "EVT COMBAT START {} {} {} {} {} {}\n",
         npc.id,
-        combat_sprite,
-        current_hp,
+        npc.combat_sprite(),
+        state.npc_hps.get(&npc.id).copied().unwrap_or(npc.hp),
         npc.hp,
-        bg_index,
+        get_combat_bg_for_room(room),
         npc.name.replace(" ", "_")
     )
 }
@@ -143,6 +147,12 @@ pub(crate) fn check_attack_target(
     } else {
         errors::NPC_NOT_FOUND
     })
+}
+
+fn is_fighting(addr: SocketAddr, npc: &NpcId, state: &ServerState) -> bool {
+    state.players.get(&addr).is_some_and(
+        |player| matches!(&player.combat, CombatState::InCombat { target } if target == npc),
+    )
 }
 
 /// Marks the player as fighting `npc` (the fight goes on after this turn).
@@ -401,23 +411,25 @@ pub(crate) fn resolve_attack(
                     final_stats
                 )
             } else {
+                // A plain ATTACK also opens the fight: RFC clients have no INTERACT.
+                let opens_fight = !heavy && !is_fighting(addr, &m_id, state);
                 set_in_combat(addr, &m_id, state);
-                format!(
-                    "{}EVT COMBAT HIT {} {} {} {}\n{}",
-                    combat_reply(
-                        &scene,
-                        player_hp,
-                        monster_hp_left,
-                        final_damage,
-                        "combat",
-                        json!({"target": m_id.as_str(), "damage_taken": final_monster_damage})
-                    ),
+                let reply = combat_reply(
+                    &scene,
+                    player_hp,
                     monster_hp_left,
-                    max_hp_monster,
                     final_damage,
-                    final_monster_damage,
-                    stat_str
-                )
+                    "combat",
+                    json!({"target": m_id.as_str(), "damage_taken": final_monster_damage}),
+                );
+                let event = match world.npc_by_id(&m_id) {
+                    Some(npc) if opens_fight => combat_start_event(npc, &current_room_id, state),
+                    _ => format!(
+                        "EVT COMBAT HIT {} {} {} {}\n",
+                        monster_hp_left, max_hp_monster, final_damage, final_monster_damage
+                    ),
+                };
+                format!("{}{}{}", reply, event, stat_str)
             }
         }
     } else {

@@ -43,11 +43,16 @@ pub fn entered_room(line: &str) -> Option<&str> {
         .or_else(|| line.strip_prefix("EVT ROOM MOVED "))?
         .split_whitespace()
         .next()?;
-    Some(room_name(id))
+    Some(room_name(id)).filter(|room| is_safe_room_name(room))
 }
 
 fn room_name(id: &str) -> &str {
     id.strip_prefix("loc.").unwrap_or(id)
+}
+
+/// Room ids choose the folder of the map: an id from another server must not leave it.
+fn is_safe_room_name(room: &str) -> bool {
+    !room.contains(['/', '\\']) && !room.contains("..")
 }
 
 /// Value of `key` in an `EVT SESSION skin=... name=... room=... pos=...` line.
@@ -64,7 +69,8 @@ pub fn parse_look(line: &str) -> Option<(String, Vec<String>)> {
     let room = reply.get("room")?;
     let id = room.get("id")?.as_str()?;
     let exits = room.get("exits")?.as_object()?.keys().cloned().collect();
-    Some((room_name(id).to_string(), exits))
+    let room = Some(room_name(id)).filter(|room| is_safe_room_name(room))?;
+    Some((room.to_string(), exits))
 }
 
 /// Follows the current room. LOOK is sent on login and in every new room: its reply is the
@@ -120,6 +126,7 @@ mod tests {
             Some("Start_oasis")
         );
         assert_eq!(entered_room("OK"), None);
+        assert_eq!(entered_room("OK room=loc.../../etc"), None);
     }
 
     #[test]

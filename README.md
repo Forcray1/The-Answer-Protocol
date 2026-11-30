@@ -114,12 +114,13 @@ The CLI client implements the first approach allowed by the subject: **what you 
 
 ### GUI client
 
-The GUI client logs in through a login menu, shows the current room as a 2D scene (map layers, collisions, other players, NPCs, mobs and items on the ground), and sends protocol commands on your behalf.
+The GUI client logs in through a login menu (the password is optional), shows the current room as a 2D scene (map layers, collisions, other players, NPCs, mobs and items on the ground), and sends protocol commands on your behalf.
 
 | Key                  | Action                                                                                       |
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | WASD or ZQSD         | Move; walking off the edge of a room sends `MOVE`                                            |
 | E                    | Interact with the closest NPC, enemy or board, or take the closest item                      |
+| R                    | Room panel (open by default): name, description, items, NPCs, exits, players and counters, inventory, with a button per action |
 | N                    | Command panel: one button per command of the subject, and the server's answer                |
 | I                    | Inventory and equipment (equip, use, drop, stat points)                                      |
 | U                    | Quest journal (`QUESTS`)                                                                     |
@@ -127,7 +128,9 @@ The GUI client logs in through a login menu, shows the current room as a 2D scen
 | T or Enter           | Chat (Tab changes the channel: Global / Room / Group; `/help` lists the chat commands)       |
 | F1                   | Log view: the raw lines sent by the server, and a prompt for raw commands                    |
 
-The chat view is separate from the log view. Fights have their own screen (attack / heavy / magic / item / flee). The exits of a room are read from `LOOK`, which is sent when the player logs in and enters a room.
+The chat view is separate from the log view. Fights have their own screen (attack / heavy / magic / item / flee).
+
+**Room panel and other servers.** The room panel (`client_bevy/src/room_panel.rs`) only uses standard replies: `LOOK`, `WHO`, `STATUS` and `INVENTORY`. It refreshes when something changes in the room (presence, items, NPCs, `TAKE`, `DROP`, fights). The GUI recognizes our own server by `EVT SESSION`; with any other RFC 42TAP server it sends no extension by itself (`POS`...), refreshes the panel every 3 seconds, and every action stays available from the panel buttons. Items and NPCs are shown with their display name when it is known, and the id appears on hover; the chat accepts both (`/take PM Sword` or `/take PMsword`).
 
 ## Architecture
 
@@ -249,7 +252,7 @@ Implemented in `server/src/input.rs`. A bad line is answered with an error and n
 
 ## Combat System
 
-Combat is **turn-based and resolved server-side**. A player starts or continues a fight by sending `ATTACK <enemy>`. (The GUI first sends `INTERACT`, which opens the fight screen.) Only NPCs with `role: enemy` can be attacked, and only in the player's current room.
+Combat is **turn-based and resolved server-side**. A player starts or continues a fight by sending `ATTACK <enemy>`. (In the GUI, the E key sends `INTERACT`, which opens the fight screen without striking; the ATTACK buttons send `ATTACK`, whose first hit opens it.) Only NPCs with `role: enemy` can be attacked, and only in the player's current room.
 
 **Initiative order.** There is no initiative roll: the player always acts first. Each attack command is one round: the player strikes, and if the enemy survives it counter-attacks immediately. We chose this because the server is request/response: the player's command is what advances the turn, and a fixed order keeps fights predictable for the GUI turn animation.
 
@@ -386,7 +389,7 @@ Quest items are flagged `type: quest`: they cannot be dropped. Like any item, ta
 
 Forgeon sells `healing_potion` (20 gold), `PMsword` (50), `steel_sword` (100), `leather_armor` (100) and `steel_armor` (200).
 
-**Loading.** `world.yaml` is validated when the server starts: exits, NPCs, items, drops and quest references must exist, otherwise the server refuses to start.
+**Loading.** `world.yaml` is validated when the server starts: ids must be unique, and every exit, NPC, item, drop, shop item, quest reference and quest dialogue (quest and stage) must exist, otherwise the server refuses to start.
 
 ## Server Logging
 
@@ -412,7 +415,7 @@ The server logs every event as **one JSON object per line**, always with the sam
 | Commands    | `COMMAND` for every command, with its parameters; `RESPONSE` for every reply, with `code` when it is an error.                                                                  |
 | Items       | `TAKE`, `DROP` (with the room and the unique id of the item), `LOOT`, `BUY`, `ITEM_USED`, `ITEM_DELIVERED`, `ITEM_RESPAWN`, `EQUIP`, `UNEQUIP`.                                                 |
 | NPCs        | `TALK`, `ANSWER`, `QUEST_REQUEST`, `NPC_RESPAWN`.                                                                                                                               |
-| Combat      | `COMBAT_START` (opened with `INTERACT`), `COMBAT` (result of every attack, including victory and defeat), `FLEE`, `DEATH`.                                                      |
+| Combat      | `COMBAT_START` (opened with `INTERACT`; with `ATTACK`, the first `COMBAT` entry), `COMBAT` (result of every attack, including victory and defeat), `FLEE`, `DEATH`.                                                      |
 | Quests      | `QUEST_START`, `QUEST_PROGRESS`, `QUEST_COMPLETE` (with the rewards), `QUEST_RESET`; `BOARD_TAKE`, `BOARD_PROGRESS`, `BOARD_COMPLETE`, `BOARD_ABANDON`.                         |
 | Movement    | `MOVE` (from, to).                                                                                                                                                              |
 | Abuse       | `ABUSE_PATTERN`, `INVALID_INPUT`.                                                                                                                                               |
@@ -437,7 +440,7 @@ Repeated `AUTH_FAIL`, `INVALID_INPUT` or `ABUSE_PATTERN` entries from one IP ind
 
 ## Testing
 
-`make test` runs the unit tests (input validation, logging, protocol parsing of the GUI, quest board) and `make lint` checks the code. The rest is tested by hand: start the server (`make run-server`) and open clients with `make run-client` (or `nc 127.0.0.1 4243`). `MOVE` has a 500 ms cooldown, so wait between moves when pasting scripts.
+`make test` runs the unit tests (input validation, world validation, logging, protocol parsing and room panel of the GUI, quest board) and `make lint` checks the code. The rest is tested by hand: start the server (`make run-server`) and open clients with `make run-client` (or `nc 127.0.0.1 4243`). `MOVE` has a 500 ms cooldown, so wait between moves when pasting scripts.
 
 **Multiplayer.** Open two CLI clients.
 
@@ -514,9 +517,8 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 - A database used by this version cannot be opened by an older version of the server (migration 9).
 - On Ctrl-C the items on the ground are written back to `world.yaml`.
 - A guest who disconnects keeps its board quest, so its slot stays taken until the server restarts.
-- The validation of `world.yaml` does not check shop items and quest dialogues.
 - Player names are case-sensitive (`Alice` and `alice` are two players), and the number of connections is not limited.
-- With another group's server, the GUI can log in, move, chat and manage groups, but NPCs and ground items are only drawn from our own extension events, and its attack button uses our `INTERACT` extension.
+- With another group's server, the GUI plays from the room panel: the scene has no map, NPC or item sprites, because they come from our own events, and the E key, the fight screen and the inventory window (I) need our server.
 - There is no `HELP` command.
 
 ## Timeline

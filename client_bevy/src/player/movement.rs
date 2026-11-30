@@ -206,11 +206,16 @@ pub(crate) fn send_local_position(
     time: Res<Time>,
     mut timer: ResMut<PosSendTimer>,
     sender: Res<NetworkSender>,
+    panel: Res<crate::room_panel::RoomPanel>,
     combat: Res<crate::combat::CombatResource>,
     query: Query<&Transform, With<LocalPlayer>>,
     mut last_sent: Local<Option<Vec2>>,
 ) {
     if combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None {
+        return;
+    }
+    // POS is our own extension: other servers would answer with errors.
+    if !panel.is_native() {
         return;
     }
     timer.0.tick(time.delta());

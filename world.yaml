@@ -510,7 +510,7 @@ world:
       lines:
       - I'm glad that you are here, we need your help. Before taking down the temple, you need to go look for our treasure, it has been stolen and taken to the cave in the south west.
     - quest_id: main_quest
-      stage: 2
+      stage: 254
       lines:
       - You succeeded to retrieve it ? Thank you, you're stronger than what Sir Gragas was telling us. Here is a pass to the temple. Be aware, there is a lot of monsters and our enemy is truly strong.
     - quest_id: main_quest

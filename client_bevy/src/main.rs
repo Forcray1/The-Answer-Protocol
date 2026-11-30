@@ -17,6 +17,7 @@ mod net;
 mod parse_layers;
 mod player;
 mod quest;
+mod room_panel;
 mod shop;
 mod ui;
 
@@ -58,6 +59,7 @@ fn main() {
         ))
         .add_plugins(interaction::InteractionPlugin)
         .add_plugins(command_menu::CommandMenuPlugin)
+        .add_plugins(room_panel::RoomPanelPlugin)
         .add_plugins(quest::QuestTrackerPlugin)
         .add_plugins(shop::ShopPlugin)
         .add_plugins(board_quest_ui::BoardQuestPlugin)
