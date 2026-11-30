@@ -57,6 +57,7 @@ pub(crate) fn handle_mob_events(
                 Mob {
                     npc_id: npc_id.to_string(),
                     is_enemy,
+                    scale,
                 },
                 PlayerName(npc_name.clone()),
                 MobAnimation {

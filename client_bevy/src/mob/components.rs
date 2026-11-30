@@ -25,6 +25,8 @@ pub(crate) const SHEET_ROWS: usize = 3;
 pub struct Mob {
     pub npc_id: String,
     pub is_enemy: bool,
+    /// Size of the sprite, relative to the normal one.
+    pub scale: f32,
 }
 
 #[derive(Component)]

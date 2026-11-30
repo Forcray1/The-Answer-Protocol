@@ -216,7 +216,7 @@ world:
     description: Stronger skeleton commander that drops bones and a rare dagger.
     role: enemy
     sprite: IdleSqueleton
-    combat_sprite: Squeletton
+    combat_sprite: squeletton
     spawn_pos:
     - 300
     - -200

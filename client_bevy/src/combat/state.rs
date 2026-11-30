@@ -4,6 +4,17 @@ pub(crate) const COMBAT_Z_BG: f32 = 2000.0;
 
 pub(crate) const COMBAT_Z_ENTITIES: f32 = 2010.0;
 
+/// Scale (world.yaml) and size in combat of an ordinary enemy.
+pub(crate) const NORMAL_ENEMY_SCALE: f32 = 0.8;
+const NORMAL_ENEMY_SIZE: f32 = 320.0;
+/// Largest enemy that fits in the arena, under its HP bar.
+const MAX_ENEMY_SIZE: f32 = 800.0;
+
+/// Size of the enemy sprite in combat, in proportion to its scale on the map.
+pub(crate) fn enemy_combat_size(scale: f32) -> f32 {
+    (NORMAL_ENEMY_SIZE * scale / NORMAL_ENEMY_SCALE).clamp(NORMAL_ENEMY_SIZE, MAX_ENEMY_SIZE)
+}
+
 pub(crate) const FADE_SPEED: f32 = 1.0;
 
 #[derive(Resource, Default)]
@@ -12,6 +23,8 @@ pub struct CombatResource {
     pub enemy_id: String,
     pub enemy_name: String,
     pub combat_sprite: String,
+    /// Scale of the enemy on the map: bosses are as impressive in combat.
+    pub enemy_scale: f32,
     pub enemy_hp: i32,
     pub enemy_max_hp: i32,
     pub bg_index: u32,
@@ -78,4 +91,18 @@ pub enum MenuLevel {
     #[default]
     Main, // Attack | Item | Flee
     AttackSub, // Physical | Heavy Phys | Magical | Class1 Magic
+}
+
+#[cfg(test)]
+mod tests {
+    use super::enemy_combat_size;
+
+    #[test]
+    fn scales_enemies_like_the_map() {
+        assert_eq!(enemy_combat_size(0.8), 320.0);
+        assert_eq!(enemy_combat_size(1.3), 520.0);
+        // Bosses (3.0) are limited by the arena, unknown scales by the normal size.
+        assert_eq!(enemy_combat_size(3.0), 800.0);
+        assert_eq!(enemy_combat_size(0.0), 320.0);
+    }
 }

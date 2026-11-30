@@ -1,8 +1,10 @@
 use crate::combat::arena::spawn_combat_arena;
 use crate::combat::components::{CombatEntity, CombatOverlay};
+use crate::combat::state::NORMAL_ENEMY_SCALE;
 use crate::combat::state::{
     ChargePhase, CombatResource, CombatTransitionPhase, FADE_SPEED, MenuLevel, TurnSequence,
 };
+use crate::mob::Mob;
 use crate::net::ServerMessageEvent;
 use crate::player::{LocalPlayerName, LocalPlayerSkin};
 use crate::ui::PlayerStats;
@@ -64,6 +66,7 @@ pub(crate) fn listen_combat_events(
     mut events: EventReader<ServerMessageEvent>,
     asset_server: Res<AssetServer>,
     mut combat: ResMut<CombatResource>,
+    mobs: Query<&Mob>,
 ) {
     for ev in events.read() {
         let line = &ev.0;
@@ -79,6 +82,10 @@ pub(crate) fn listen_combat_events(
                 combat.heavy_blocked_turns = 0;
                 combat.skip_next_player_turn = false;
                 combat.enemy_id = parts[0].to_string();
+                combat.enemy_scale = mobs
+                    .iter()
+                    .find(|mob| mob.npc_id == parts[0])
+                    .map_or(NORMAL_ENEMY_SCALE, |mob| mob.scale);
                 combat.combat_sprite = parts[1]
                     .strip_suffix(".png")
                     .unwrap_or(parts[1])

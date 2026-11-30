@@ -3,10 +3,13 @@ use crate::combat::components::{
     CombatEntity, CombatMessageText, CombatPlayerSprite, EnemyHpBarFill, EnemyHpText,
     PlayerHpBarFill, PlayerHpText,
 };
-use crate::combat::state::{COMBAT_Z_BG, COMBAT_Z_ENTITIES, CombatResource};
+use crate::combat::state::{COMBAT_Z_BG, COMBAT_Z_ENTITIES, CombatResource, enemy_combat_size};
 use crate::player::{LocalPlayerName, LocalPlayerSkin};
 use crate::ui::PlayerStats;
 use bevy::prelude::*;
+
+/// Bottom of the enemy sprite: every enemy stands on the same ground, whatever its size.
+const ENEMY_GROUND_Y: f32 = -470.0;
 
 /// full-screen background image.
 fn spawn_arena_background(
@@ -157,17 +160,18 @@ fn spawn_arena_player(
 /// enemy on the right (sprite, name tag and hp bar).
 fn spawn_arena_enemy(commands: &mut Commands, asset_server: &AssetServer, combat: &CombatResource) {
     // Enemy on the RIGHT
+    let size = enemy_combat_size(combat.enemy_scale);
     let enemy_texture: Handle<Image> =
         asset_server.load(format!("mob/{}.png", combat.combat_sprite));
     commands.spawn((
         SpriteBundle {
             texture: enemy_texture,
             sprite: Sprite {
-                custom_size: Some(Vec2::splat(320.0)),
+                custom_size: Some(Vec2::splat(size)),
                 flip_x: false,
                 ..default()
             },
-            transform: Transform::from_xyz(520.0, -310.0, COMBAT_Z_ENTITIES),
+            transform: Transform::from_xyz(520.0, ENEMY_GROUND_Y + size / 2.0, COMBAT_Z_ENTITIES),
             ..default()
         },
         CombatEnemyVisual {
