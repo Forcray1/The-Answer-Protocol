@@ -6,8 +6,8 @@ pub(crate) use components::*;
 pub(crate) use setup::*;
 pub(crate) use systems::*;
 
-use bevy::prelude::*;
 use crate::AppState;
+use bevy::prelude::*;
 
 pub struct HudPlugin;
 

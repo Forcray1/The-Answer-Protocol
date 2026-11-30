@@ -141,7 +141,9 @@ fn toggle_minimap(
             Visibility::Hidden => Visibility::Visible,
             _ => Visibility::Hidden,
         };
-        if *visibility == Visibility::Visible && let Some(sender) = &sender {
+        if *visibility == Visibility::Visible
+            && let Some(sender) = &sender
+        {
             let _ = sender.0.send("WHO\n".to_string());
         }
     }
@@ -162,7 +164,9 @@ fn poll_who_while_minimap_open(
     }
 
     refresh.0.tick(time.delta());
-    if refresh.0.just_finished() && let Some(sender) = &sender {
+    if refresh.0.just_finished()
+        && let Some(sender) = &sender
+    {
         let _ = sender.0.send("WHO\n".to_string());
     }
 }

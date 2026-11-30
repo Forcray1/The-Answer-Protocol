@@ -6,11 +6,11 @@ use tokio::sync::broadcast::Sender;
 use domain::quest::{QuestProgress, QuestStage};
 use domain::ItemBucket;
 
-use crate::state::{Player, RuntimeItem};
-use crate::world::{ItemType, WorldData};
 use crate::events::{to_player, GlobalEvent};
 use crate::handlers::player_events::player_stats_event;
 use crate::handlers::util::ci_eq;
+use crate::state::{Player, RuntimeItem};
+use crate::world::{ItemType, WorldData};
 
 /// Tells the client a quest ended and refreshes the gold, XP and HP its rewards changed.
 fn quest_completed_event(q: &crate::world::Quest, player: &Player) -> String {
@@ -30,16 +30,25 @@ pub(crate) fn quest_item_collected(
     world: &WorldData,
 ) -> bool {
     let id = &ground_item.item_id;
-    if world.item_by_id(id).is_none_or(|item| item.r#type != ItemType::Quest) {
+    if world
+        .item_by_id(id)
+        .is_none_or(|item| item.r#type != ItemType::Quest)
+    {
         return false;
     }
     ground_item.collected_by.contains(&player.username)
         || player.inventory.contains(id)
         || player.equipped_medaillon_id.as_ref() == Some(id)
-        || player.equipement.equipped().iter().any(|(_, worn, _)| worn == id)
-        || world.world.quests.iter().any(|q| {
-            player.completed_quests.contains(&q.id) && quest_requires_item(q, id)
-        })
+        || player
+            .equipement
+            .equipped()
+            .iter()
+            .any(|(_, worn, _)| worn == id)
+        || world
+            .world
+            .quests
+            .iter()
+            .any(|q| player.completed_quests.contains(&q.id) && quest_requires_item(q, id))
 }
 
 fn quest_requires_item(q: &crate::world::Quest, id: &domain::ItemId) -> bool {
@@ -112,18 +121,24 @@ pub(crate) fn record_kill_for_quests(
     (events, notices)
 }
 
-pub(crate) fn reward_quest(player: &mut Player, q: &crate::world::Quest, world: &WorldData) -> String {
+pub(crate) fn reward_quest(
+    player: &mut Player,
+    q: &crate::world::Quest,
+    world: &WorldData,
+) -> String {
     if !player.completed_quests.contains(&q.id) {
         player.completed_quests.push(q.id.clone());
     }
 
     let item_label = |id: &domain::ItemId| -> String {
-        world.item_by_id(id)
+        world
+            .item_by_id(id)
             .map(|i| i.name.clone())
             .unwrap_or_else(|| id.to_string())
     };
     let bucket_of = |id: &domain::ItemId| -> ItemBucket {
-        world.item_by_id(id)
+        world
+            .item_by_id(id)
             .map(|i| i.bucket())
             .unwrap_or(ItemBucket::Item)
     };
@@ -167,11 +182,7 @@ pub(crate) fn complete_legacy_quest(
 ) -> String {
     player.quest_progress.retain(|p| p.quest_id != q.id);
     let msg = reward_quest(player, q, world);
-    to_player(
-        tx,
-        quest_completed_event(q, player),
-        addr,
-    );
+    to_player(tx, quest_completed_event(q, player), addr);
     msg
 }
 
@@ -231,11 +242,7 @@ pub(crate) fn start_quest(
     let mut prog = QuestProgress::new(quest.id.clone());
     prog.stage = QuestStage::Stage(1);
     player.quest_progress.push(prog);
-    to_player(
-        tx,
-        format!("EVT QUEST_UPDATE {} 1 0\n", quest.id),
-        addr,
-    );
+    to_player(tx, format!("EVT QUEST_UPDATE {} 1 0\n", quest.id), addr);
 }
 
 /// Groups repeated ids, keeping first-appearance order: `[bone, bone, gem]` -> `[(bone, 2), (gem, 1)]`.
@@ -266,10 +273,6 @@ pub(crate) fn complete_staged_quest(
     player.completed_quests.push(q.id.clone());
     player.quest_progress.retain(|p| p.quest_id != q.id);
     let msg = reward_quest(player, q, world);
-    to_player(
-        tx,
-        quest_completed_event(q, player),
-        addr,
-    );
+    to_player(tx, quest_completed_event(q, player), addr);
     msg
 }

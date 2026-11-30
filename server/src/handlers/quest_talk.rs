@@ -7,10 +7,12 @@ use tokio::sync::broadcast::Sender;
 use domain::quest::QuestStage;
 use domain::ItemId;
 
+use crate::events::GlobalEvent;
+use crate::handlers::quest_core::{
+    advance_quest_stage, complete_legacy_quest, complete_staged_quest,
+};
 use crate::state::ServerState;
 use crate::world::{Npc, WorldData};
-use crate::events::GlobalEvent;
-use crate::handlers::quest_core::{advance_quest_stage, complete_legacy_quest, complete_staged_quest};
 
 /// Completes or advances every quest that talking to `npc` resolves.
 /// Returns the reward messages and the ids of the quests completed by this conversation
@@ -44,7 +46,8 @@ pub(crate) fn resolve_talk_quests(
                 if let Some(stage_def) = q.stages.iter().find(|s| s.stage == stage_num) {
                     match &stage_def.objective {
                         Some(domain::quest::StageObjective::TalkToNpc { npc: target })
-                            if target == &npc.id => {
+                            if target == &npc.id =>
+                        {
                             // Last stage → complete the quest
                             let is_last = q.stages.iter().all(|s| s.stage <= stage_num);
                             if is_last {
@@ -57,7 +60,8 @@ pub(crate) fn resolve_talk_quests(
                         }
                         Some(domain::quest::StageObjective::FetchItem { item })
                             if q.giver_id.as_ref() == Some(&npc.id)
-                                && player.inventory.contains(item) => {
+                                && player.inventory.contains(item) =>
+                        {
                             // Remove item from inventory and advance
                             let item_id = item.clone();
                             player.inventory.remove_one(&item_id);
@@ -121,7 +125,8 @@ pub(crate) fn resolve_talk_quests(
             | crate::world::QuestObjective::DefeatNpc { .. } => {
                 if let Some(legacy_target) = &q.target_id {
                     if q.giver_id.as_ref() == Some(&npc.id)
-                        && player.inventory.contains(legacy_target) {
+                        && player.inventory.contains(legacy_target)
+                    {
                         player.inventory.remove_one(legacy_target);
                         quest_msgs.push(complete_legacy_quest(addr, q, player, world, tx));
                         completed_now.push(q.id.clone());

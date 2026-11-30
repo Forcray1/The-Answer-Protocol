@@ -4,9 +4,9 @@ use std::net::SocketAddr;
 
 use domain::RoomId;
 
+use crate::handlers::quest_core::quest_item_collected;
 use crate::state::ServerState;
 use crate::world::{Npc, WorldData};
-use crate::handlers::quest_core::quest_item_collected;
 
 /// Room id as it travels on the wire (`loc.City`). Ids have no prefix in world.yaml.
 pub(crate) fn wire_room_id(room: &RoomId) -> String {
@@ -57,7 +57,10 @@ pub(crate) fn room_mob_roster(room: &RoomId, state: &ServerState, world: &WorldD
 }
 
 pub(crate) fn presence_roster_line(username: &str, skin: &str, x: i64, y: i64) -> String {
-    format!("EVT ROOM PRESENCE ROSTER {} {} {} {}\n", username, skin, x, y)
+    format!(
+        "EVT ROOM PRESENCE ROSTER {} {} {} {}\n",
+        username, skin, x, y
+    )
 }
 
 /// Build the `ITEM_SPAWN` events for the items on the ground in `room` that the player

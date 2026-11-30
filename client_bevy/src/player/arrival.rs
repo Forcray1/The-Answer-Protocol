@@ -1,5 +1,5 @@
-use bevy::prelude::*;
 use crate::player::config::{MAP_HALF_H, MAP_HALF_W};
+use bevy::prelude::*;
 
 pub(crate) fn default_arrival(dir: &str) -> Vec2 {
     match dir {
@@ -42,10 +42,10 @@ pub(crate) fn arrival_point(from_room: &str, dir: &str) -> Vec2 {
         ("Temple3", "west") => T3_TO_T2,
         ("Temple2", "west") => T2_TO_T1,
         ("Temple1", "west") => T1_TO_T,
-		("Wild3", "east") => W3_TO_O,
-		("Wild2", "south") => W2_TO_O,
-		("Wild4", "west") => W4_TO_O,
-		("Wild6", "north") => W6_TO_O,
+        ("Wild3", "east") => W3_TO_O,
+        ("Wild2", "south") => W2_TO_O,
+        ("Wild4", "west") => W4_TO_O,
+        ("Wild6", "north") => W6_TO_O,
         _ => default_arrival(dir),
     }
 }

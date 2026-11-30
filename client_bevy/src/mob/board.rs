@@ -1,5 +1,5 @@
-use bevy::prelude::*;
 use crate::mob::components::BoardNode;
+use bevy::prelude::*;
 
 /// Spawn/despawn board nodes from `EVT ROOM BOARD_SPAWN <id> <x> <y>`.
 pub(crate) fn handle_board_spawn_events(
@@ -11,10 +11,7 @@ pub(crate) fn handle_board_spawn_events(
         let parts: Vec<&str> = ev.0.split_whitespace().collect();
 
         // EVT ROOM BOARD_SPAWN <npc_id> <x> <y>
-        if parts.len() >= 6
-            && parts[0] == "EVT"
-            && parts[1] == "ROOM"
-            && parts[2] == "BOARD_SPAWN"
+        if parts.len() >= 6 && parts[0] == "EVT" && parts[1] == "ROOM" && parts[2] == "BOARD_SPAWN"
         {
             let npc_id = parts[3];
             if boards.iter().any(|(_, b)| b.npc_id == npc_id) {

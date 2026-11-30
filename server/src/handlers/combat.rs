@@ -1,21 +1,23 @@
 //! Combat core: start, flee, stunned turns and the physical `ATTACK`.
 
+use rand::Rng;
+use serde_json::json;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-use serde_json::json;
 use tokio::sync::broadcast::Sender;
-use rand::Rng;
 
 use domain::{CombatState, NpcId, RoomId};
 
 use crate::errors;
-use crate::state::{CombatInstance, CombatPhase, ServerState, START_ROOM};
-use crate::world::{Npc, WorldData};
 use crate::events::{to_room, GlobalEvent};
-use crate::handlers::outcome::{announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill};
+use crate::handlers::outcome::{
+    announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill,
+};
 use crate::handlers::player_events::{player_physical_attack_total, player_stats_event};
 use crate::handlers::util::ci_eq;
 use crate::handlers::wire::forced_move_snapshot;
+use crate::state::{CombatInstance, CombatPhase, ServerState, START_ROOM};
+use crate::world::{Npc, WorldData};
 
 pub(crate) fn get_combat_bg_for_room(room: &RoomId) -> u32 {
     let r = room.as_str().to_lowercase();
@@ -49,7 +51,10 @@ pub fn handle_flee(addr: SocketAddr, state: &mut ServerState, tx: &Sender<Global
         to_room(
             tx,
             Some(addr),
-            format!("EVT GLOBAL CHAT {} fled from combat and escaped.\n", username),
+            format!(
+                "EVT GLOBAL CHAT {} fled from combat and escaped.\n",
+                username
+            ),
             room.clone(),
         );
         return "OK You fled from combat.\nEVT COMBAT END flee\n".to_string();
@@ -103,7 +108,12 @@ pub(crate) fn check_attack_target(
         return Err(errors::NOT_CONNECTED);
     };
     let mut npc_found = false;
-    for npc_id in state.room_npcs.get(&player.current_room).into_iter().flatten() {
+    for npc_id in state
+        .room_npcs
+        .get(&player.current_room)
+        .into_iter()
+        .flatten()
+    {
         let Some(npc) = world.npc_by_id(npc_id) else {
             continue;
         };
@@ -265,7 +275,8 @@ pub(crate) fn resolve_attack(
     if let Some(player) = state.players.get(&addr) {
         if player
             .last_attack
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(1000)) {
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(1000))
+        {
             on_cooldown = true;
         }
     }
@@ -288,7 +299,8 @@ pub(crate) fn resolve_attack(
         for npc_id in npcs_in_room {
             if let Some(npc) = world.npc_by_id(npc_id) {
                 if npc.role == "enemy"
-                    && (ci_eq(npc.id.as_str(), &cible) || ci_eq(&npc.name, &cible)) {
+                    && (ci_eq(npc.id.as_str(), &cible) || ci_eq(&npc.name, &cible))
+                {
                     monster_id_found = Some(npc.id.clone());
                     monster_name = npc.name.clone();
                     degats_monstre = npc.damage.unwrap_or(5);

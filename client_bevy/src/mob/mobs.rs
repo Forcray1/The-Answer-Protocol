@@ -1,8 +1,11 @@
-use bevy::prelude::*;
 use crate::map::YSort;
+use crate::mob::components::{
+    IDLE_FRAME_TIME, InteractableTarget, MOB_FOLDER, MOB_RENDER_SIZE, Mob, MobAnimation,
+    SHEET_COLS, SHEET_ROWS,
+};
 use crate::net::ServerMessageEvent;
 use crate::player::PlayerName;
-use crate::mob::components::{IDLE_FRAME_TIME, InteractableTarget, MOB_FOLDER, MOB_RENDER_SIZE, Mob, MobAnimation, SHEET_COLS, SHEET_ROWS};
+use bevy::prelude::*;
 
 pub(crate) fn handle_mob_events(
     mut commands: Commands,
@@ -14,11 +17,7 @@ pub(crate) fn handle_mob_events(
         let parts: Vec<&str> = ev.0.split_whitespace().collect();
 
         // EVT ROOM MOB_SPAWN <npc_id> <sprite> <x> <y> <hp> <max_hp> <scale> <name> [role]
-        if parts.len() >= 8
-            && parts[0] == "EVT"
-            && parts[1] == "ROOM"
-            && parts[2] == "MOB_SPAWN"
-        {
+        if parts.len() >= 8 && parts[0] == "EVT" && parts[1] == "ROOM" && parts[2] == "MOB_SPAWN" {
             let npc_id = parts[3];
             let sprite_name = parts[4];
             let x: f32 = parts[5].parse().unwrap_or(0.0);
@@ -74,10 +73,7 @@ pub(crate) fn handle_mob_events(
         }
 
         // EVT ROOM MOB_DESPAWN <npc_id>
-        if parts.len() >= 4
-            && parts[0] == "EVT"
-            && parts[1] == "ROOM"
-            && parts[2] == "MOB_DESPAWN"
+        if parts.len() >= 4 && parts[0] == "EVT" && parts[1] == "ROOM" && parts[2] == "MOB_DESPAWN"
         {
             let npc_id = parts[3];
             for (entity, mob) in &mobs {

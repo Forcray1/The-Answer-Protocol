@@ -1,5 +1,5 @@
-use bevy::prelude::*;
 use crate::ui::chat::state::ChatChannel;
+use bevy::prelude::*;
 
 #[derive(Component)]
 pub struct ChatUiRoot;

@@ -1,11 +1,13 @@
-use std::time::Duration;
-use bevy::prelude::*;
 use crate::game::entered_room;
 use crate::net::ServerMessageEvent;
 use crate::player::animation::animate;
-use crate::player::components::{LocalPlayer, LocalPlayerName, PendingDeathRespawn, PlayerAnimation, RemotePlayer};
+use crate::player::components::{
+    LocalPlayer, LocalPlayerName, PendingDeathRespawn, PlayerAnimation, RemotePlayer,
+};
 use crate::player::config::{DEATH_RESPAWN_POINT, PLAYER_SPEED};
 use crate::player::spawn::spawn_player_visual;
+use bevy::prelude::*;
+use std::time::Duration;
 
 pub(crate) fn handle_presence_events(
     mut commands: Commands,
@@ -93,8 +95,13 @@ pub(crate) fn handle_presence_events(
                         if remotes.iter().any(|(_, r)| r.name == name) {
                             continue;
                         }
-                        let entity =
-                            spawn_player_visual(&mut commands, &asset_server, skin, name, server_pos);
+                        let entity = spawn_player_visual(
+                            &mut commands,
+                            &asset_server,
+                            skin,
+                            name,
+                            server_pos,
+                        );
                         commands.entity(entity).insert(RemotePlayer {
                             name: name.to_string(),
                             target: server_pos,

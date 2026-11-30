@@ -164,7 +164,7 @@ fn setup_shop_ui(mut commands: Commands) {
                         ..default()
                     });
 
-                    // Items container (rebuilt by render_shop_items) 
+                    // Items container (rebuilt by render_shop_items)
                     panel.spawn((
                         NodeBundle {
                             style: Style {
@@ -195,10 +195,7 @@ fn setup_shop_ui(mut commands: Commands) {
 // Systems
 
 /// Parses `EVT SHOP` and `EVT GOLD` messages.
-fn handle_shop_events(
-    mut events: EventReader<ServerMessageEvent>,
-    mut shop: ResMut<ShopState>,
-) {
+fn handle_shop_events(mut events: EventReader<ServerMessageEvent>, mut shop: ResMut<ShopState>) {
     for ev in events.read() {
         if let Some(rest) = ev.0.strip_prefix("EVT SHOP ") {
             // Format: `<npc_id> <player_gold> <entries>`
@@ -247,7 +244,9 @@ fn handle_gold_event(
     mut gold_q: Query<&mut Text, With<ShopGoldText>>,
 ) {
     for ev in events.read() {
-        if let Some(rest) = ev.0.strip_prefix("EVT GOLD ") && let Ok(gold) = rest.trim().parse::<i32>() {
+        if let Some(rest) = ev.0.strip_prefix("EVT GOLD ")
+            && let Ok(gold) = rest.trim().parse::<i32>()
+        {
             // A new amount can change which items are affordable.
             if shop.player_gold != gold {
                 shop.player_gold = gold;
@@ -397,13 +396,19 @@ fn render_shop_items(
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type BuyButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static BuyButton, &'static mut BackgroundColor), (Changed<Interaction>, With<Button>)>;
+type BuyButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Interaction,
+        &'static BuyButton,
+        &'static mut BackgroundColor,
+    ),
+    (Changed<Interaction>, With<Button>),
+>;
 
 /// Sends `BUY <npc_id> <item_id>` when a buy button is pressed.
-fn handle_buy_click(
-    mut btn_q: BuyButtonQuery,
-    sender: Option<Res<NetworkSender>>,
-) {
+fn handle_buy_click(mut btn_q: BuyButtonQuery, sender: Option<Res<NetworkSender>>) {
     let Some(sender) = sender else { return };
 
     for (interaction, btn, mut bg) in &mut btn_q {

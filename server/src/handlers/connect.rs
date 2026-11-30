@@ -1,24 +1,28 @@
 //! `CONNECT` (login / registration / guest) and player persistence.
 
+use serde_json::json;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use serde_json::json;
 use tokio::sync::broadcast::Sender;
 use tokio::sync::Mutex;
 
 use domain::{xp_required_for_level, ItemBucket, ItemId, RoomId};
 
 use crate::errors;
+use crate::events::{player_count_event, to_all, to_room, GlobalEvent};
+use crate::handlers::equip::build_equipement;
+use crate::handlers::player_events::{
+    get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event,
+};
+use crate::handlers::wire::{
+    presence_roster_line, room_item_roster, room_mob_roster, room_presence_roster,
+};
 use crate::input::is_valid_name;
+use crate::logging::log_event;
 use crate::state::{Player, ServerState, START_ROOM};
 use crate::world::WorldData;
-use crate::events::{player_count_event, to_all, to_room, GlobalEvent};
-use crate::logging::log_event;
 use crate::DbPool;
-use crate::handlers::equip::build_equipement;
-use crate::handlers::player_events::{get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event};
-use crate::handlers::wire::{presence_roster_line, room_item_roster, room_mob_roster, room_presence_roster};
 
 pub async fn save_player_to_db(pool: &DbPool, player: &Player) {
     // Guest sessions (CONNECT without password) are never persisted.
@@ -165,7 +169,8 @@ pub async fn process_connect(
             && data.base_defense == 0
             && data.base_spe_dmg == 0
             && data.base_spe_def == 0
-            && data.base_max_hp == 0 {
+            && data.base_max_hp == 0
+        {
             player.stat_points = player.level * 3;
         }
         if let Some(mid) = data.equipment.get("medaillon") {
@@ -227,7 +232,16 @@ pub async fn process_connect(
         json!({"ip": addr.to_string(), "type": kind}),
     );
     let (px, py) = (player.pos_x as i64, player.pos_y as i64);
-    announce_arrival(tx, addr, &pseudo, "just connected!", &enter_room, &skin, px, py);
+    announce_arrival(
+        tx,
+        addr,
+        &pseudo,
+        "just connected!",
+        &enter_room,
+        &skin,
+        px,
+        py,
+    );
     to_all(tx, None, player_count_event(guard.players.len()));
     let pos_str = format!(" pos={},{}", px, py);
     format!(

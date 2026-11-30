@@ -1,14 +1,42 @@
-use bevy::prelude::*;
 use crate::net::NetworkSender;
-use crate::ui::inventory::components::{InventoryActionBtn, InventoryActionText, InventoryDescriptionText, InventoryDropBtn, InventorySlotInfo, InventoryState, SelectedItem, UseItemBtn};
+use crate::ui::inventory::components::{
+    InventoryActionBtn, InventoryActionText, InventoryDescriptionText, InventoryDropBtn,
+    InventorySlotInfo, InventoryState, SelectedItem, UseItemBtn,
+};
 use crate::ui::inventory::style::{BORDER_GOLD, SLOT_BG, SLOT_BORDER};
+use bevy::prelude::*;
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type SlotButtonQuery<'w, 's> = Query<'w, 's, ( &'static Interaction, &'static InventorySlotInfo, &'static mut BackgroundColor, &'static mut BorderColor, ), (Changed<Interaction>, With<Button>)>;
-type ActionButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static mut BackgroundColor), (Changed<Interaction>, With<InventoryActionBtn>)>;
-type DropButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static mut BackgroundColor), (Changed<Interaction>, With<InventoryDropBtn>)>;
-type UseItemButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static UseItemBtn), (Changed<Interaction>, With<Button>)>;
+type SlotButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Interaction,
+        &'static InventorySlotInfo,
+        &'static mut BackgroundColor,
+        &'static mut BorderColor,
+    ),
+    (Changed<Interaction>, With<Button>),
+>;
+type ActionButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static mut BackgroundColor),
+    (Changed<Interaction>, With<InventoryActionBtn>),
+>;
+type DropButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static mut BackgroundColor),
+    (Changed<Interaction>, With<InventoryDropBtn>),
+>;
+type UseItemButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static UseItemBtn),
+    (Changed<Interaction>, With<Button>),
+>;
 
 pub(crate) fn handle_slot_interactions(
     mut interaction_query: SlotButtonQuery,

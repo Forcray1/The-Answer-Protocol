@@ -25,9 +25,7 @@ fn canonical_mob_key(raw: &str) -> String {
     {
         value.pop();
     }
-    value
-        .replace(['-', '_', ' '], "")
-        .to_ascii_lowercase()
+    value.replace(['-', '_', ' '], "").to_ascii_lowercase()
 }
 
 /// Registry of mobs that can appear in board kill quests.
@@ -38,7 +36,11 @@ pub static MOB_POOL: &[(&str, &str, &str)] = &[
     ("Squeletton", "Squeletton", "in the wild areas"),
     ("Squeletton1", "Squeletton", "in the wild areas"),
     ("Squeletton2", "Squeletton", "in the wild areas"),
-    ("leader_Squeletton", "Squeletton Leader", "in the wild areas"),
+    (
+        "leader_Squeletton",
+        "Squeletton Leader",
+        "in the wild areas",
+    ),
     ("Golem1", "Golem", "in the wild areas"),
     ("Golem2", "Golem", "in the wild areas"),
     ("bandit1", "Bandit", "by the roads and ruins"),

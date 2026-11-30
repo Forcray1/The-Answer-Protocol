@@ -249,7 +249,9 @@ pub(crate) fn toggle_command_menu(
         }
     }
 
-    if state.is_changed() && let Ok(mut visibility) = root.get_single_mut() {
+    if state.is_changed()
+        && let Ok(mut visibility) = root.get_single_mut()
+    {
         *visibility = if state.open {
             Visibility::Inherited
         } else {
@@ -422,7 +424,12 @@ fn request_move(
         state.say("You cannot move right now.");
         return;
     }
-    if !context.game_state.exits.iter().any(|exit| exit == direction) {
+    if !context
+        .game_state
+        .exits
+        .iter()
+        .any(|exit| exit == direction)
+    {
         state.say(&format!("There is no exit to the {}.", direction));
         return;
     }

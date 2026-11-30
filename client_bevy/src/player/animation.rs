@@ -1,7 +1,7 @@
-use std::time::Duration;
-use bevy::prelude::*;
 use crate::player::components::{PlayerAnimation, PlayerName};
 use crate::player::config::FRAME_COUNT;
+use bevy::prelude::*;
+use std::time::Duration;
 
 pub(crate) fn animate(
     anim: &mut PlayerAnimation,

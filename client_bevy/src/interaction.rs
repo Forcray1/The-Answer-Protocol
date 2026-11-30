@@ -272,7 +272,10 @@ fn handle_dialogue_advance_input(
     mut text_q: Query<&mut Text, With<NpcDialogueText>>,
     combat: Option<Res<crate::combat::CombatResource>>,
 ) {
-    if let Some(ref combat) = combat && combat.in_combat && dialogue_state.active {
+    if let Some(ref combat) = combat
+        && combat.in_combat
+        && dialogue_state.active
+    {
         close_dialogue(
             &mut dialogue_state,
             &mut popup_q,
@@ -442,7 +445,12 @@ fn render_dialogue_choices(
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type ChoiceButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static DialogueChoiceBtn), (Changed<Interaction>, With<Button>)>;
+type ChoiceButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static DialogueChoiceBtn),
+    (Changed<Interaction>, With<Button>),
+>;
 
 /// Handles a click on a choice button: sends `ANSWER <npc> <answer>` to the server
 /// then closes the dialogue.

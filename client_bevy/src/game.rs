@@ -115,7 +115,10 @@ mod tests {
     #[test]
     fn reads_room_changes() {
         assert_eq!(entered_room("OK room=loc.City"), Some("City"));
-        assert_eq!(entered_room("EVT ROOM MOVED loc.Start_oasis"), Some("Start_oasis"));
+        assert_eq!(
+            entered_room("EVT ROOM MOVED loc.Start_oasis"),
+            Some("Start_oasis")
+        );
         assert_eq!(entered_room("OK"), None);
     }
 

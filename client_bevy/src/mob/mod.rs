@@ -10,8 +10,8 @@ pub(crate) use ground_items::*;
 pub(crate) use mobs::*;
 pub(crate) use prompt::*;
 
-use bevy::prelude::*;
 use crate::AppState;
+use bevy::prelude::*;
 
 pub struct MobPlugin;
 

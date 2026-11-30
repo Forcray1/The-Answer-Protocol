@@ -1,5 +1,5 @@
-use bevy::prelude::*;
 use crate::ui::hud::components::{HpBarFill, HpText, HudUiRoot, XpBarFill, XpText};
+use bevy::prelude::*;
 
 pub(crate) fn setup_hud_ui(mut commands: Commands) {
     // HUD Root - Top Left

@@ -1,8 +1,12 @@
-use bevy::prelude::*;
 use crate::combat::CombatResource;
 use crate::net::NetworkSender;
-use crate::ui::chat::components::{ChatInputContainer, ChatInputPrompt, ChatInputText, ChatMessagesArea, ChatShortcutHelpText, ChatTabButton, ChatTabText, ChatText, ChatUiRoot, TerminalInputText, TerminalLogText, TerminalUiRoot};
+use crate::ui::chat::components::{
+    ChatInputContainer, ChatInputPrompt, ChatInputText, ChatMessagesArea, ChatShortcutHelpText,
+    ChatTabButton, ChatTabText, ChatText, ChatUiRoot, TerminalInputText, TerminalLogText,
+    TerminalUiRoot,
+};
 use crate::ui::chat::state::{ChatChannel, ChatConsole, ChatFadeState};
+use bevy::prelude::*;
 /// One channel tab of the chat. The selected tab uses the channel color, the others are dimmed.
 /// A `hidden` tab starts with `Display::None` (the Group tab until the player joins a group).
 fn spawn_channel_tab(
@@ -106,7 +110,11 @@ fn spawn_terminal_panel(term: &mut ChildBuilder) {
         style: Style {
             width: Val::Percent(100.0),
             flex_grow: 1.0,
-            margin: UiRect { top: Val::Px(6.0), bottom: Val::Px(6.0), ..default() },
+            margin: UiRect {
+                top: Val::Px(6.0),
+                bottom: Val::Px(6.0),
+                ..default()
+            },
             padding: UiRect::all(Val::Px(8.0)),
             flex_direction: FlexDirection::ColumnReverse,
             overflow: Overflow::clip(),
@@ -119,7 +127,11 @@ fn spawn_terminal_panel(term: &mut ChildBuilder) {
         log_area.spawn((
             TextBundle::from_section(
                 "Connected to server.\nType your commands below.\n",
-                TextStyle { font_size: 14.0, color: Color::WHITE, ..default() },
+                TextStyle {
+                    font_size: 14.0,
+                    color: Color::WHITE,
+                    ..default()
+                },
             ),
             TerminalLogText,
         ));
@@ -130,7 +142,12 @@ fn spawn_terminal_panel(term: &mut ChildBuilder) {
         style: Style {
             width: Val::Percent(100.0),
             height: Val::Px(34.0),
-            padding: UiRect { left: Val::Px(10.0), right: Val::Px(10.0), top: Val::Px(5.0), bottom: Val::Px(5.0) },
+            padding: UiRect {
+                left: Val::Px(10.0),
+                right: Val::Px(10.0),
+                top: Val::Px(5.0),
+                bottom: Val::Px(5.0),
+            },
             border: UiRect::all(Val::Px(1.0)),
             align_items: AlignItems::Center,
             ..default()
@@ -143,15 +160,16 @@ fn spawn_terminal_panel(term: &mut ChildBuilder) {
         input_bar.spawn((
             TextBundle::from_section(
                 "> ",
-                TextStyle { font_size: 16.0, color: Color::YELLOW, ..default() },
+                TextStyle {
+                    font_size: 16.0,
+                    color: Color::YELLOW,
+                    ..default()
+                },
             ),
             TerminalInputText,
         ));
     });
 }
-
-
-
 
 pub(crate) fn setup_chat_ui(mut commands: Commands) {
     // PLAYER CHATBOX (bottom left)

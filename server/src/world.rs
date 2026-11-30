@@ -353,7 +353,12 @@ impl WorldData {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let item_ids: HashSet<_> = self.world.items.iter().map(|item| item.id.clone()).collect();
+        let item_ids: HashSet<_> = self
+            .world
+            .items
+            .iter()
+            .map(|item| item.id.clone())
+            .collect();
         let npc_ids: HashSet<_> = self.world.npcs.iter().map(|npc| npc.id.clone()).collect();
         let room_ids: HashSet<_> = self.world.locations.keys().cloned().collect();
 
@@ -454,7 +459,8 @@ impl WorldData {
     pub fn load_from_file(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let content = std::fs::read_to_string(path)?;
         let data: WorldData = serde_yaml::from_str(&content)?;
-        data.validate().map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
+        data.validate()
+            .map_err(|err| -> Box<dyn std::error::Error> { err.into() })?;
         Ok(data)
     }
 }

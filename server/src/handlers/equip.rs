@@ -6,10 +6,12 @@ use std::net::SocketAddr;
 use domain::{Armor, Equipement, ItemBucket, ItemId, Weapon, WeaponType};
 
 use crate::errors;
+use crate::handlers::player_events::{
+    get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event,
+};
+use crate::handlers::util::ci_eq;
 use crate::state::ServerState;
 use crate::world::{Item as CatalogItem, WorldData};
-use crate::handlers::player_events::{get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event};
-use crate::handlers::util::ci_eq;
 
 pub(crate) fn make_weapon(item: &CatalogItem) -> Weapon {
     Weapon {

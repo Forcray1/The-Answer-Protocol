@@ -1,8 +1,10 @@
+use crate::combat::components::{CombatButtonVisual, CombatCursorVisual};
+use crate::combat::state::{
+    ChargePhase, CombatResource, CombatTransitionPhase, MenuLevel, TurnSequence,
+};
 use crate::net::NetworkSender;
 use crate::player::LocalPlayerName;
 use bevy::prelude::*;
-use crate::combat::components::{CombatButtonVisual, CombatCursorVisual};
-use crate::combat::state::{ChargePhase, CombatResource, CombatTransitionPhase, MenuLevel, TurnSequence};
 
 pub(crate) fn handle_combat_inputs(
     input: Res<ButtonInput<KeyCode>>,
@@ -46,7 +48,9 @@ pub(crate) fn handle_combat_inputs(
     if combat.seq != TurnSequence::Idle {
         return;
     }
-    if let Some(ref c) = console && (c.open || c.terminal_open) {
+    if let Some(ref c) = console
+        && (c.open || c.terminal_open)
+    {
         return;
     }
 
@@ -196,7 +200,9 @@ pub(crate) fn advance_turn_sequence(
             combat.seq_timer -= dt;
             if combat.seq_timer <= 0.0 {
                 // If enemy is defeated or combat has ended, finish immediately
-                if (combat.enemy_hp <= 0 || combat.pending_end.is_some()) && let Some(reason) = combat.pending_end.take() {
+                if (combat.enemy_hp <= 0 || combat.pending_end.is_some())
+                    && let Some(reason) = combat.pending_end.take()
+                {
                     let msg = match reason.as_str() {
                         "victory" => "Victory! The enemy collapses.".to_string(),
                         "defeat" => "Defeated... You wake up at the oasis.".to_string(),

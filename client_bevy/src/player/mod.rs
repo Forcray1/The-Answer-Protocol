@@ -14,8 +14,8 @@ pub(crate) use movement::*;
 pub(crate) use remote::*;
 pub(crate) use spawn::*;
 
-use bevy::prelude::*;
 use crate::AppState;
+use bevy::prelude::*;
 
 pub struct PlayerPlugin;
 

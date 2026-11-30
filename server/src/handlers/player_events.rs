@@ -3,10 +3,7 @@
 use crate::world::WorldData;
 
 pub(crate) fn is_bevy_inventory_slot(slot: &str) -> bool {
-    matches!(
-        slot,
-        "weapon" | "chest" | "medaillon" | "key" | "none"
-    )
+    matches!(slot, "weapon" | "chest" | "medaillon" | "key" | "none")
 }
 
 pub(crate) fn get_inv_data_event(player: &crate::state::Player, world: &WorldData) -> String {
@@ -81,7 +78,9 @@ pub(crate) fn get_equip_data_event(player: &crate::state::Player, world: &WorldD
         .as_ref()
         .map(|mid| {
             let item = world.item_by_id(mid);
-            let name = item.map(|i| i.name.clone()).unwrap_or_else(|| mid.to_string());
+            let name = item
+                .map(|i| i.name.clone())
+                .unwrap_or_else(|| mid.to_string());
             let sprite = item.and_then(|i| i.sprite.as_deref()).unwrap_or("none");
             format!("{}:{}:0:{}", mid, name, sprite)
         })
@@ -92,7 +91,10 @@ pub(crate) fn get_equip_data_event(player: &crate::state::Player, world: &WorldD
     )
 }
 
-pub(crate) fn player_physical_attack_total(player: &crate::state::Player, world: &WorldData) -> i32 {
+pub(crate) fn player_physical_attack_total(
+    player: &crate::state::Player,
+    world: &WorldData,
+) -> i32 {
     let base = player.stats.damage + player.equipement.weapon_damage();
     let mut total = base;
 
@@ -127,7 +129,10 @@ pub(crate) fn player_special_attack_total(player: &crate::state::Player, world: 
     total
 }
 
-pub(crate) fn get_char_stats_event_with_world(player: &crate::state::Player, world: &WorldData) -> String {
+pub(crate) fn get_char_stats_event_with_world(
+    player: &crate::state::Player,
+    world: &WorldData,
+) -> String {
     let total_dmg = player_physical_attack_total(player, world);
     let total_spe_dmg = player_special_attack_total(player, world);
     let total_def = player.stats.defense + player.equipement.total_defense();

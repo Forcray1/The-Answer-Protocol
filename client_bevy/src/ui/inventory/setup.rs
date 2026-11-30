@@ -1,7 +1,14 @@
-use bevy::prelude::*;
 use crate::ui::close_button::CloseButton;
-use crate::ui::inventory::components::{EquipmentSlot, InventoryActionBtn, InventoryActionText, InventoryDescriptionText, InventoryDropBtn, InventoryGoldText, InventoryGrid, InventoryTab, InventoryTabBtn, InventoryUiRoot, PlayerSilhouette, StatPointsText, StatResetBtn, StatUpBtn, StatValueText};
-use crate::ui::inventory::style::{BG_DARK, BG_PANEL, BORDER_GOLD, BORDER_INNER, BTN_BG, BTN_BORDER, SLOT_BG, SLOT_BORDER, STAT_GREEN, STAT_RED, TAB_ACTIVE_BG, TAB_IDLE_BG, TEXT_DIM, TEXT_LIGHT, TITLE_COLOR};
+use crate::ui::inventory::components::{
+    EquipmentSlot, InventoryActionBtn, InventoryActionText, InventoryDescriptionText,
+    InventoryDropBtn, InventoryGoldText, InventoryGrid, InventoryTab, InventoryTabBtn,
+    InventoryUiRoot, PlayerSilhouette, StatPointsText, StatResetBtn, StatUpBtn, StatValueText,
+};
+use crate::ui::inventory::style::{
+    BG_DARK, BG_PANEL, BORDER_GOLD, BORDER_INNER, BTN_BG, BTN_BORDER, SLOT_BG, SLOT_BORDER,
+    STAT_GREEN, STAT_RED, TAB_ACTIVE_BG, TAB_IDLE_BG, TEXT_DIM, TEXT_LIGHT, TITLE_COLOR,
+};
+use bevy::prelude::*;
 
 pub(crate) fn spawn_equip_slot(parent: &mut ChildBuilder, slot: &str, label: &str) {
     parent
@@ -159,12 +166,10 @@ fn spawn_action_bar(bar: &mut ChildBuilder) {
                 ..default()
             },
         )
-        .with_style(
-            Style {
-                max_width: Val::Px(180.0),
-                ..default()
-            },
-        ),
+        .with_style(Style {
+            max_width: Val::Px(180.0),
+            ..default()
+        }),
         InventoryDescriptionText,
     ));
     bar.spawn((
@@ -210,8 +215,7 @@ fn spawn_action_bar(bar: &mut ChildBuilder) {
                 margin: UiRect::left(Val::Px(6.0)),
                 ..default()
             },
-            background_color: Color::rgba(0.35, 0.12, 0.12, 1.0)
-                .into(),
+            background_color: Color::rgba(0.35, 0.12, 0.12, 1.0).into(),
             border_color: Color::rgba(0.7, 0.2, 0.2, 1.0).into(),
             ..default()
         },
@@ -354,14 +358,10 @@ fn spawn_stat_block(stats: &mut ChildBuilder) {
                                 width: Val::Px(18.0),
                                 height: Val::Px(18.0),
                                 align_items: AlignItems::Center,
-                                justify_content:
-                                    JustifyContent::Center,
+                                justify_content: JustifyContent::Center,
                                 ..default()
                             },
-                            background_color: Color::rgba(
-                                0.2, 0.5, 0.2, 0.0,
-                            )
-                            .into(), // hidden by default
+                            background_color: Color::rgba(0.2, 0.5, 0.2, 0.0).into(), // hidden by default
                             visibility: Visibility::Hidden,
                             ..default()
                         },
@@ -581,10 +581,6 @@ fn spawn_main_content(content: &mut ChildBuilder) {
         })
         .with_children(spawn_right_panel);
 }
-
-
-
-
 
 pub(crate) fn setup_inventory_ui(mut commands: Commands) {
     commands

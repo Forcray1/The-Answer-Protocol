@@ -4,11 +4,11 @@ use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
 use crate::errors;
-use crate::state::{Player, ServerState};
-use crate::world::{Npc, WorldData};
 use crate::events::{to_player, GlobalEvent};
 use crate::handlers::player_events::{get_inv_data_event, player_stats_event};
 use crate::handlers::util::ci_eq;
+use crate::state::{Player, ServerState};
+use crate::world::{Npc, WorldData};
 
 pub(crate) fn handle_buy(
     addr: SocketAddr,

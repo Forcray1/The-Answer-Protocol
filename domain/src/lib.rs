@@ -1,4 +1,3 @@
-
 pub mod quest;
 pub use quest::{QuestProgress, QuestStage, StageObjective};
 
@@ -157,7 +156,10 @@ pub struct Equipement {
 
 impl Equipement {
     pub fn total_defense(&self) -> i32 {
-        self.chestplate.as_ref().map(|armor| armor.defense).unwrap_or(0)
+        self.chestplate
+            .as_ref()
+            .map(|armor| armor.defense)
+            .unwrap_or(0)
     }
 
     pub fn weapon_damage(&self) -> i32 {
@@ -219,9 +221,17 @@ impl Inventory {
 
     pub fn contains(&self, id: &ItemId) -> bool {
         let target = Self::normalize_item_id(id.as_str());
-        self.items.keys().any(|key| Self::normalize_item_id(key.as_str()) == target)
-            || self.weapons.keys().any(|key| Self::normalize_item_id(key.as_str()) == target)
-            || self.key_items.keys().any(|key| Self::normalize_item_id(key.as_str()) == target)
+        self.items
+            .keys()
+            .any(|key| Self::normalize_item_id(key.as_str()) == target)
+            || self
+                .weapons
+                .keys()
+                .any(|key| Self::normalize_item_id(key.as_str()) == target)
+            || self
+                .key_items
+                .keys()
+                .any(|key| Self::normalize_item_id(key.as_str()) == target)
     }
 
     pub fn count(&self, id: &ItemId) -> u32 {
@@ -301,7 +311,9 @@ pub struct KeyItem {
 pub enum CombatState {
     #[default]
     Idle,
-    InCombat { target: NpcId },
+    InCombat {
+        target: NpcId,
+    },
     Defeated,
 }
 

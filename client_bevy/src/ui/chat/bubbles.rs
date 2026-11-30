@@ -1,5 +1,5 @@
-use bevy::prelude::*;
 use crate::net::ServerMessageEvent;
+use bevy::prelude::*;
 
 #[derive(Component)]
 pub struct ChatBubble {
@@ -16,11 +16,7 @@ pub(crate) fn spawn_chat_bubbles(
     for ev in events.read() {
         let parts: Vec<&str> = ev.0.split_whitespace().collect();
         // EVT ROOM CHAT <user> <msg>
-        if parts.len() >= 5
-            && parts[0] == "EVT"
-            && parts[1] == "ROOM"
-            && parts[2] == "CHAT"
-        {
+        if parts.len() >= 5 && parts[0] == "EVT" && parts[1] == "ROOM" && parts[2] == "CHAT" {
             let username = parts[3];
             let message = parts[5..].join(" ");
             let text_len = message.chars().count() as f32;

@@ -1,7 +1,11 @@
+use crate::mob::components::{
+    BoardNode, GroundItem, GroundItemTarget, INTERACTION_PROMPT_MOB_SPRITE,
+    INTERACTION_PROMPT_PNJ_SPRITE, InteractableTarget, InteractionPrompt, InteractionPromptSprites,
+    Mob,
+};
+use crate::player::LocalPlayer;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use crate::player::LocalPlayer;
-use crate::mob::components::{BoardNode, GroundItem, GroundItemTarget, INTERACTION_PROMPT_MOB_SPRITE, INTERACTION_PROMPT_PNJ_SPRITE, InteractableTarget, InteractionPrompt, InteractionPromptSprites, Mob};
 
 pub(crate) fn setup_interaction_ui(mut commands: Commands, asset_server: Res<AssetServer>) {
     let pnj_texture = asset_server.load(INTERACTION_PROMPT_PNJ_SPRITE);
@@ -28,7 +32,22 @@ pub(crate) fn setup_interaction_ui(mut commands: Commands, asset_server: Res<Ass
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type PromptQuery<'w, 's> = Query<'w, 's, (&'static mut Visibility, &'static mut Transform, &'static mut Handle<Image>), ( With<InteractionPrompt>, Without<LocalPlayer>, Without<Mob>, Without<BoardNode>, Without<GroundItem>, )>;
+type PromptQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Visibility,
+        &'static mut Transform,
+        &'static mut Handle<Image>,
+    ),
+    (
+        With<InteractionPrompt>,
+        Without<LocalPlayer>,
+        Without<Mob>,
+        Without<BoardNode>,
+        Without<GroundItem>,
+    ),
+>;
 
 /// Everything the prompt can point at, grouped to keep the system's parameter list
 /// short (clippy::too_many_arguments).
@@ -108,20 +127,20 @@ pub(crate) fn interaction_system(
 
     // Show the prompt icon for nearby ground items (use PNJ bubble).
     if closest_npc.is_none() && ground_target.0.is_some() {
-            // Float the bubble over the closest copy of the targeted item.
-            let player_xy = player_transform.translation.truncate();
-            let mut closest_item_dist = f32::MAX;
-            for (tf, gi) in &items_q {
-                if ground_target.0.as_deref() == Some(&gi.item_id) {
-                    let dist = player_xy.distance(tf.translation.truncate());
-                    if dist < closest_item_dist {
-                        closest_item_dist = dist;
-                        // Use only x/y from the item; override z so the bubble renders on top.
-                        closest_pos = Vec3::new(tf.translation.x, tf.translation.y, 0.0);
-                        closest_is_enemy = false;
-                    }
+        // Float the bubble over the closest copy of the targeted item.
+        let player_xy = player_transform.translation.truncate();
+        let mut closest_item_dist = f32::MAX;
+        for (tf, gi) in &items_q {
+            if ground_target.0.as_deref() == Some(&gi.item_id) {
+                let dist = player_xy.distance(tf.translation.truncate());
+                if dist < closest_item_dist {
+                    closest_item_dist = dist;
+                    // Use only x/y from the item; override z so the bubble renders on top.
+                    closest_pos = Vec3::new(tf.translation.x, tf.translation.y, 0.0);
+                    closest_is_enemy = false;
                 }
             }
+        }
     }
 
     let show_ground_prompt = closest_npc.is_none() && ground_target.0.is_some();

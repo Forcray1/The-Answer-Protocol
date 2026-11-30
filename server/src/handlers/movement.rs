@@ -1,19 +1,19 @@
 //! `LOOK`, `POS` and `MOVE`.
 
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
 use domain::{CombatState, Direction, ItemId};
 
 use crate::errors;
-use crate::state::ServerState;
-use crate::world::WorldData;
 use crate::events::{to_room, GlobalEvent};
 use crate::handlers::quest_core::quest_item_collected;
 use crate::handlers::wire::{presence_roster_line, room_snapshot, wire_room_id};
+use crate::state::ServerState;
+use crate::world::WorldData;
 
 pub(crate) fn handle_look(addr: SocketAddr, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
@@ -108,7 +108,8 @@ pub(crate) fn handle_move(
         };
         if player
             .last_move
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(500)) {
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(500))
+        {
             return errors::MOVE_COOLDOWN.to_string();
         }
         let direction = match Direction::parse(&dir) {
@@ -126,7 +127,8 @@ pub(crate) fn handle_move(
         if player.current_room.as_str() == "Castle"
             && direction == Direction::East
             && next_room.as_str() == "Temple1"
-            && !player.inventory.contains(&ItemId::from("temple_pass")) {
+            && !player.inventory.contains(&ItemId::from("temple_pass"))
+        {
             return errors::EXIT_LOCKED.to_string();
         }
 

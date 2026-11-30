@@ -1,6 +1,6 @@
-use bevy::prelude::*;
 use crate::ui::inventory::components::{EquipmentSlot, InventorySlotInfo, PlayerSilhouette};
 use crate::ui::inventory::style::TEXT_DIM;
+use bevy::prelude::*;
 
 /// Loads the player skin sprite and shows it in the silhouette slot.
 pub(crate) fn update_silhouette(

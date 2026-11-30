@@ -1,11 +1,18 @@
-use bevy::prelude::*;
-use crate::ui::inventory::components::{InventoryGrid, InventorySlot, InventoryState, InventoryTabBtn};
+use crate::ui::inventory::components::{
+    InventoryGrid, InventorySlot, InventoryState, InventoryTabBtn,
+};
 use crate::ui::inventory::grid::rebuild_grid;
 use crate::ui::inventory::style::{BORDER_GOLD, TAB_ACTIVE_BG, TAB_IDLE_BG, TEXT_DIM, TITLE_COLOR};
+use bevy::prelude::*;
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type TabButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static InventoryTabBtn), (Changed<Interaction>, With<Button>)>;
+type TabButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static InventoryTabBtn),
+    (Changed<Interaction>, With<Button>),
+>;
 
 /// Switches the active tab and re-filters the cached item list.
 /// (The highlight of the tab buttons is handled by `update_tab_highlight`.)
@@ -63,7 +70,9 @@ pub(crate) fn update_tab_highlight(
         *bg = bg_color.into();
         *border = border_color.into();
 
-        if let Some(&child) = children.first() && let Ok(mut txt) = text_q.get_mut(child) {
+        if let Some(&child) = children.first()
+            && let Ok(mut txt) = text_q.get_mut(child)
+        {
             txt.sections[0].style.color = if active { TITLE_COLOR } else { TEXT_DIM };
         }
     }

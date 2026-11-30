@@ -1,15 +1,46 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
 use crate::combat::CombatResource;
 use crate::ui::chat::ChatConsole;
 use crate::ui::inventory::InventoryState;
-use crate::ui::quest::components::{QUEST_ENTRY_BG, QUEST_ENTRY_BORDER, QUEST_ENTRY_HOVER, QUEST_ENTRY_SELECTED, QUEST_ENTRY_TEXT, QuestDetailDescription, QuestDetailObjective, QuestDetailTitle, QuestEmptyText, QuestEntry, QuestEntrySlot, QuestListPanel, QuestState, QuestUiRoot, SelectedQuest};
+use crate::ui::quest::components::{
+    QUEST_ENTRY_BG, QUEST_ENTRY_BORDER, QUEST_ENTRY_HOVER, QUEST_ENTRY_SELECTED, QUEST_ENTRY_TEXT,
+    QuestDetailDescription, QuestDetailObjective, QuestDetailTitle, QuestEmptyText, QuestEntry,
+    QuestEntrySlot, QuestListPanel, QuestState, QuestUiRoot, SelectedQuest,
+};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type QuestDescriptionQuery<'w, 's> = Query<'w, 's, &'static mut Text, ( With<QuestDetailDescription>, Without<QuestDetailTitle>, Without<QuestDetailObjective>, )>;
-type QuestObjectiveQuery<'w, 's> = Query<'w, 's, &'static mut Text, ( With<QuestDetailObjective>, Without<QuestDetailTitle>, Without<QuestDetailDescription>, )>;
-type QuestEntryButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static QuestEntry, &'static mut BackgroundColor), (Changed<Interaction>, With<Button>, With<QuestEntrySlot>)>;
+type QuestDescriptionQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<QuestDetailDescription>,
+        Without<QuestDetailTitle>,
+        Without<QuestDetailObjective>,
+    ),
+>;
+type QuestObjectiveQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<QuestDetailObjective>,
+        Without<QuestDetailTitle>,
+        Without<QuestDetailDescription>,
+    ),
+>;
+type QuestEntryButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Interaction,
+        &'static QuestEntry,
+        &'static mut BackgroundColor,
+    ),
+    (Changed<Interaction>, With<Button>, With<QuestEntrySlot>),
+>;
 
 /// Game state that can block or change the journal, grouped to keep the system's
 /// parameter list short (clippy::too_many_arguments).
@@ -54,7 +85,9 @@ pub(crate) fn toggle_quest_ui(
             state.open = false;
         }
         if combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None {
-            if state.is_changed() && let Ok(mut visibility) = query.get_single_mut() {
+            if state.is_changed()
+                && let Ok(mut visibility) = query.get_single_mut()
+            {
                 *visibility = Visibility::Hidden;
             }
             return;
@@ -83,7 +116,9 @@ pub(crate) fn toggle_quest_ui(
         }
     }
 
-    if state.is_changed() && let Ok(mut visibility) = query.get_single_mut() {
+    if state.is_changed()
+        && let Ok(mut visibility) = query.get_single_mut()
+    {
         if state.open {
             *visibility = Visibility::Inherited;
         } else {

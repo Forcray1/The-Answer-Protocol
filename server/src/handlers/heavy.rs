@@ -5,11 +5,11 @@ use tokio::sync::broadcast::Sender;
 
 use domain::CombatState;
 
-use crate::state::ServerState;
-use crate::world::WorldData;
 use crate::events::GlobalEvent;
 use crate::handlers::combat::{handle_stunned_turn, resolve_attack};
 use crate::handlers::magic::resolve_magic_attack;
+use crate::state::ServerState;
+use crate::world::WorldData;
 
 /// Heavy attack: 1.75× the damage of the appropriate attack type.
 pub(crate) fn handle_attack_heavy(

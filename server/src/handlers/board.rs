@@ -3,10 +3,10 @@
 use std::net::SocketAddr;
 
 use crate::errors;
+use crate::handlers::quest_log::quest_data_event;
+use crate::logging::log_event;
 use crate::state::ServerState;
 use crate::world::WorldData;
-use crate::logging::log_event;
-use crate::handlers::quest_log::quest_data_event;
 
 /// `BOARD_QUESTS` — return the 6 board quest slots to the requesting player.
 pub(crate) fn handle_board_quests(addr: SocketAddr, state: &ServerState) -> String {
@@ -125,7 +125,8 @@ pub fn process_board_quest_kill(
         if let Some(player) = state
             .players
             .values_mut()
-            .find(|p| p.username == player_name) {
+            .find(|p| p.username == player_name)
+        {
             player.add_money(gold_reward);
             extra = format!(" [BOARD QUEST COMPLETE] +{} gold!", gold_reward);
         }

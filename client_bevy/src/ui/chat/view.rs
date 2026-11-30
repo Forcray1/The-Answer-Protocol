@@ -1,8 +1,14 @@
-use bevy::prelude::*;
 use crate::combat::CombatResource;
-use crate::ui::chat::components::{ChatInputContainer, ChatInputPrompt, ChatInputText, ChatMessagesArea, ChatShortcutHelpText, ChatTabButton, ChatTabText, ChatText, ChatUiRoot, TerminalUiRoot};
 use crate::ui::chat::MAX_CHAT_LINES;
-use crate::ui::chat::state::{CHAT_FADE_DURATION, CHAT_INACTIVITY_TIMEOUT, ChatChannel, ChatConsole, ChatFadeState, ChatHistory, ChatMessage};
+use crate::ui::chat::components::{
+    ChatInputContainer, ChatInputPrompt, ChatInputText, ChatMessagesArea, ChatShortcutHelpText,
+    ChatTabButton, ChatTabText, ChatText, ChatUiRoot, TerminalUiRoot,
+};
+use crate::ui::chat::state::{
+    CHAT_FADE_DURATION, CHAT_INACTIVITY_TIMEOUT, ChatChannel, ChatConsole, ChatFadeState,
+    ChatHistory, ChatMessage,
+};
+use bevy::prelude::*;
 
 pub(crate) fn tick_chat_fade(
     time: Res<Time>,
@@ -22,7 +28,10 @@ pub(crate) fn tick_chat_fade(
     }
 
     // Hovering over the visible chatbox keeps it alive
-    if fade_state.alpha > 0.0 && let Ok((_, Some(interaction))) = chat_root_q.get_single() && *interaction == Interaction::Hovered {
+    if fade_state.alpha > 0.0
+        && let Ok((_, Some(interaction))) = chat_root_q.get_single()
+        && *interaction == Interaction::Hovered
+    {
         fade_state.bypass_change_detection().activity_timer = CHAT_INACTIVITY_TIMEOUT;
     }
 

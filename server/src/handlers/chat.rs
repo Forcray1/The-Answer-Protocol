@@ -1,16 +1,16 @@
 //! `CHAT`, `WHO` and `STATUS`.
 
+use serde_json::json;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
 use domain::{CombatState, RoomId};
 
 use crate::errors;
-use crate::state::ServerState;
-use crate::events::{to_room, to_all, GlobalEvent};
+use crate::events::{to_all, to_room, GlobalEvent};
 use crate::handlers::wire::wire_room_id;
+use crate::state::ServerState;
 
 pub(crate) fn handle_chat(
     addr: SocketAddr,
@@ -24,7 +24,8 @@ pub(crate) fn handle_chat(
     if let Some(player) = state.players.get(&addr) {
         if player
             .last_chat
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(2000)) {
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(2000))
+        {
             on_cooldown = true;
         } else {
             current_room = player.current_room.as_str().to_string();

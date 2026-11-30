@@ -1,17 +1,17 @@
 //! `QUEST` / `QUESTS`: the quest log texts.
 
-use std::net::SocketAddr;
 use serde_json::json;
+use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
 use domain::quest::QuestProgress;
 
 use crate::errors;
-use crate::state::ServerState;
-use crate::world::WorldData;
 use crate::events::GlobalEvent;
 use crate::handlers::quest_core::{group_item_ids, quest_progress_for, start_quest};
 use crate::handlers::util::ci_eq;
+use crate::state::ServerState;
+use crate::world::WorldData;
 
 /// Human-readable objective of a quest (English). `prog` is the player's progress,
 /// or `None` to describe the first stage of a quest the player has not started.
@@ -25,7 +25,8 @@ pub(crate) fn quest_objective_text(
     use domain::quest::StageObjective as Obj;
 
     let label = |id: &domain::ItemId| -> String {
-        world.item_by_id(id)
+        world
+            .item_by_id(id)
             .map(|i| i.name.clone())
             .unwrap_or_else(|| id.to_string())
     };
@@ -61,7 +62,8 @@ pub(crate) fn quest_objective_text(
         .stages
         .iter()
         .find(|s| s.stage == stage_num)
-        .and_then(|s| s.objective.as_ref()) {
+        .and_then(|s| s.objective.as_ref())
+    {
         Some(Obj::TalkToNpc { npc }) => format!("Talk to {} (stage {})", npc, stage_num),
         Some(Obj::FetchItem { item }) => format!(
             "Bring {} to the quest giver (stage {})",
@@ -111,7 +113,8 @@ pub(crate) fn delivery_progress(
     needed
         .iter()
         .map(|(id, need)| {
-            let name = world.item_by_id(id)
+            let name = world
+                .item_by_id(id)
                 .map(|i| i.name.clone())
                 .unwrap_or_else(|| id.to_string());
             let have = player.inventory.count(id).min(*need);
@@ -151,7 +154,8 @@ fn quest_progress_label(
         .stages
         .iter()
         .find(|s| s.stage == stage_num)
-        .and_then(|s| s.objective.as_ref()) {
+        .and_then(|s| s.objective.as_ref())
+    {
         Some(Obj::KillMob { count, .. }) => format!("{}/{}", prog.counter, count),
         _ => String::new(),
     }
@@ -230,7 +234,11 @@ fn reward_text(q: &crate::world::Quest) -> String {
         rewards.push(item.to_string());
     }
     for (id, n) in group_item_ids(&q.reward_items) {
-        rewards.push(if n > 1 { format!("{}x {}", n, id) } else { id.to_string() });
+        rewards.push(if n > 1 {
+            format!("{}x {}", n, id)
+        } else {
+            id.to_string()
+        });
     }
     if let Some(gold) = q.reward_gold {
         rewards.push(format!("{} gold", gold));
@@ -269,7 +277,9 @@ pub(crate) fn handle_quest(
         .world
         .quests
         .iter()
-        .filter(|q| q.giver_id.as_ref() == Some(&npc.id) && !player.completed_quests.contains(&q.id))
+        .filter(|q| {
+            q.giver_id.as_ref() == Some(&npc.id) && !player.completed_quests.contains(&q.id)
+        })
         .collect();
     let new_quest = open_quests
         .iter()
@@ -338,5 +348,9 @@ pub(crate) fn handle_quests(addr: SocketAddr, state: &ServerState, world: &World
         }));
     }
 
-    format!("OK {}\n{}", json!(quests), quest_data_event(player, state, world))
+    format!(
+        "OK {}\n{}",
+        json!(quests),
+        quest_data_event(player, state, world)
+    )
 }

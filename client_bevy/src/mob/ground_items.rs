@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
+use crate::mob::components::{
+    GROUND_ITEM_SIZE, GROUND_ITEM_Z, GroundItem, GroundItemTarget, ITEM_INTERACT_DIST,
+};
 use bevy::prelude::*;
-use crate::mob::components::{GROUND_ITEM_SIZE, GROUND_ITEM_Z, GroundItem, GroundItemTarget, ITEM_INTERACT_DIST};
 
 /// Applies ground item events in the order they arrived. Identical items are told apart
 /// by their `uid`, and a room change clears everything before the new room's items spawn.
@@ -15,8 +17,10 @@ pub(crate) fn handle_ground_item_events(
     if events.is_empty() {
         return;
     }
-    let mut on_ground: HashMap<u64, Entity> =
-        existing.iter().map(|(entity, item)| (item.uid, entity)).collect();
+    let mut on_ground: HashMap<u64, Entity> = existing
+        .iter()
+        .map(|(entity, item)| (item.uid, entity))
+        .collect();
 
     for ev in events.read() {
         if crate::game::entered_room(&ev.0).is_some() {
@@ -30,11 +34,7 @@ pub(crate) fn handle_ground_item_events(
         let parts: Vec<&str> = ev.0.split_whitespace().collect();
 
         // EVT ROOM ITEM_SPAWN <item_id> <name> <sprite> <x> <y> <uid>
-        if parts.len() >= 9
-            && parts[0] == "EVT"
-            && parts[1] == "ROOM"
-            && parts[2] == "ITEM_SPAWN"
-        {
+        if parts.len() >= 9 && parts[0] == "EVT" && parts[1] == "ROOM" && parts[2] == "ITEM_SPAWN" {
             let item_id = parts[3];
             let Ok(uid) = parts[8].parse::<u64>() else {
                 continue;
@@ -80,10 +80,7 @@ pub(crate) fn handle_ground_item_events(
         }
 
         // EVT ROOM ITEM_DESPAWN <item_id> <uid>
-        if parts.len() >= 5
-            && parts[0] == "EVT"
-            && parts[1] == "ROOM"
-            && parts[2] == "ITEM_DESPAWN"
+        if parts.len() >= 5 && parts[0] == "EVT" && parts[1] == "ROOM" && parts[2] == "ITEM_DESPAWN"
         {
             let Ok(uid) = parts[4].parse::<u64>() else {
                 continue;

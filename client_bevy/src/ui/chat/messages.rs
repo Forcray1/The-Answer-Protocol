@@ -1,8 +1,8 @@
-use bevy::prelude::*;
 use crate::game::entered_room;
 use crate::net::ServerMessageEvent;
 use crate::player::LocalPlayerName;
 use crate::ui::chat::state::{ChatChannel, ChatConsole, ChatHistory};
+use bevy::prelude::*;
 
 pub(crate) fn process_chat_events(
     mut events: EventReader<ServerMessageEvent>,
@@ -73,11 +73,12 @@ pub(crate) fn process_chat_events(
                             });
 
                         if !is_recent_self {
-                            let display = if message.starts_with('[') && message.contains(" has dropped ") {
-                                format!("[Room] {}", message)
-                            } else {
-                                format!("[Room] {}: {}", sender, message)
-                            };
+                            let display =
+                                if message.starts_with('[') && message.contains(" has dropped ") {
+                                    format!("[Room] {}", message)
+                                } else {
+                                    format!("[Room] {}: {}", sender, message)
+                                };
                             history.add(ChatChannel::Room, display, Color::rgb(0.85, 1.0, 0.88));
                             if console.active_channel != ChatChannel::Room {
                                 console.unread_room += 1;

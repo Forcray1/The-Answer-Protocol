@@ -15,8 +15,8 @@ pub(crate) use setup::*;
 pub(crate) use stats::*;
 pub(crate) use tabs::*;
 
-use bevy::prelude::*;
 use crate::AppState;
+use bevy::prelude::*;
 
 pub struct InventoryPlugin;
 

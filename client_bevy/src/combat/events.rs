@@ -1,11 +1,13 @@
+use crate::combat::arena::spawn_combat_arena;
+use crate::combat::components::{CombatEntity, CombatOverlay};
+use crate::combat::state::{
+    ChargePhase, CombatResource, CombatTransitionPhase, FADE_SPEED, MenuLevel, TurnSequence,
+};
 use crate::net::ServerMessageEvent;
 use crate::player::{LocalPlayerName, LocalPlayerSkin};
 use crate::ui::PlayerStats;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use crate::combat::arena::spawn_combat_arena;
-use crate::combat::components::{CombatEntity, CombatOverlay};
-use crate::combat::state::{ChargePhase, CombatResource, CombatTransitionPhase, FADE_SPEED, MenuLevel, TurnSequence};
 
 pub(crate) fn setup_combat_overlay(
     mut commands: Commands,
@@ -112,8 +114,10 @@ pub(crate) fn listen_combat_events(
 
         if let Some(rest) = line.strip_prefix("EVT COMBAT STUN ") {
             let player_name = rest.trim().replace('_', " ");
-            combat.combat_message =
-                format!("{} is stunned by his previous attack and can't moove.", player_name);
+            combat.combat_message = format!(
+                "{} is stunned by his previous attack and can't moove.",
+                player_name
+            );
             combat.message_timer = 1.8;
         }
 

@@ -116,7 +116,9 @@ fn is_invisible(c: char) -> bool {
 
 /// Can this be a position? `f32` also parses `NaN` and `inf`.
 pub fn is_valid_position(x: f32, y: f32) -> bool {
-    [x, y].iter().all(|v| v.is_finite() && v.abs() <= MAX_POSITION)
+    [x, y]
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= MAX_POSITION)
 }
 
 #[cfg(test)]
@@ -169,7 +171,10 @@ mod tests {
     async fn limits_the_length_of_a_line() {
         let max = "x".repeat(MAX_LINE_BYTES);
         for end in ["\n", "\r\n"] {
-            assert_eq!(read_all(format!("{max}{end}").as_bytes()).await, vec![line(&max)]);
+            assert_eq!(
+                read_all(format!("{max}{end}").as_bytes()).await,
+                vec![line(&max)]
+            );
         }
         for (extra, end) in [(1, "\n"), (1, "\r\n"), (5000, "\n")] {
             let long = "x".repeat(MAX_LINE_BYTES + extra);
@@ -181,11 +186,26 @@ mod tests {
 
     #[test]
     fn checks_names() {
-        for name in ["alice", "\u{c9}lodie", "\u{592a}\u{90ce}", "gamer\u{1F3AE}", "a-b_c.1"] {
+        for name in [
+            "alice",
+            "\u{c9}lodie",
+            "\u{592a}\u{90ce}",
+            "gamer\u{1F3AE}",
+            "a-b_c.1",
+        ] {
             assert!(is_valid_name(name), "{name}");
         }
         let too_long = "x".repeat(33);
-        for name in ["", "Server", "SERVER", "a:b", "a|b", "ali\u{200B}ce", "\u{202E}ecila", &too_long] {
+        for name in [
+            "",
+            "Server",
+            "SERVER",
+            "a:b",
+            "a|b",
+            "ali\u{200B}ce",
+            "\u{202E}ecila",
+            &too_long,
+        ] {
             assert!(!is_valid_name(name), "{name:?}");
         }
     }

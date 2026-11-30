@@ -1,9 +1,9 @@
-use bevy::prelude::*;
 use crate::combat::CombatResource;
 use crate::ui::chat::ChatHistory;
 use crate::ui::hud::components::{HpBarFill, HpText, HudUiRoot, PlayerStats, XpBarFill, XpText};
 use crate::ui::inventory::{InventoryState, SelectedItem};
 use crate::ui::quest::{QuestState, SelectedQuest};
+use bevy::prelude::*;
 
 /// Back to the login screen: forget the previous session's inventory, quests, stats and chat.
 pub(crate) fn reset_ui_data_on_logout(
@@ -22,7 +22,10 @@ pub(crate) fn reset_ui_data_on_logout(
     *history = ChatHistory::default();
 }
 
-pub(crate) fn show_hud(mut q: Query<&mut Visibility, With<HudUiRoot>>, combat: Option<Res<CombatResource>>) {
+pub(crate) fn show_hud(
+    mut q: Query<&mut Visibility, With<HudUiRoot>>,
+    combat: Option<Res<CombatResource>>,
+) {
     let in_combat = combat.as_ref().is_some_and(|c| c.in_combat);
     for mut vis in q.iter_mut() {
         *vis = if in_combat {
@@ -73,37 +76,38 @@ pub(crate) fn handle_player_stats(
                     parts[2].parse::<i32>(),
                     parts[3].parse::<i32>(),
                     parts[4].parse::<i32>(),
-                ) {
-                    stats.hp = hp;
-                    stats.max_hp = max_hp;
-                    stats.level = lvl;
+                )
+            {
+                stats.hp = hp;
+                stats.max_hp = max_hp;
+                stats.level = lvl;
 
-                    // Update HP UI
-                    let hp_pct = if max_hp > 0 {
-                        (hp as f32 / max_hp as f32).clamp(0.0, 1.0) * 100.0
-                    } else {
-                        0.0
-                    };
-                    if let Ok(mut style) = hp_fill_q.get_single_mut() {
-                        style.width = Val::Percent(hp_pct);
-                    }
-                    if let Ok(mut text) = hp_text_q.get_single_mut() {
-                        text.sections[0].value = format!("{}/{}", hp, max_hp);
-                    }
-
-                    // Update XP UI
-                    let xp_pct = if max_xp > 0 {
-                        (xp as f32 / max_xp as f32).clamp(0.0, 1.0) * 100.0
-                    } else {
-                        0.0
-                    };
-                    if let Ok(mut style) = xp_fill_q.get_single_mut() {
-                        style.width = Val::Percent(xp_pct);
-                    }
-                    if let Ok(mut text) = xp_text_q.get_single_mut() {
-                        text.sections[0].value = format!("Lvl {}  {}/{}", lvl, xp, max_xp);
-                    }
+                // Update HP UI
+                let hp_pct = if max_hp > 0 {
+                    (hp as f32 / max_hp as f32).clamp(0.0, 1.0) * 100.0
+                } else {
+                    0.0
+                };
+                if let Ok(mut style) = hp_fill_q.get_single_mut() {
+                    style.width = Val::Percent(hp_pct);
                 }
+                if let Ok(mut text) = hp_text_q.get_single_mut() {
+                    text.sections[0].value = format!("{}/{}", hp, max_hp);
+                }
+
+                // Update XP UI
+                let xp_pct = if max_xp > 0 {
+                    (xp as f32 / max_xp as f32).clamp(0.0, 1.0) * 100.0
+                } else {
+                    0.0
+                };
+                if let Ok(mut style) = xp_fill_q.get_single_mut() {
+                    style.width = Val::Percent(xp_pct);
+                }
+                if let Ok(mut text) = xp_text_q.get_single_mut() {
+                    text.sections[0].value = format!("Lvl {}  {}/{}", lvl, xp, max_xp);
+                }
+            }
         }
     }
 }

@@ -1,22 +1,22 @@
 //! Shared results of a fight: monster death, loot, victory reply, player death and respawn.
 
+use rand::Rng;
+use serde_json::json;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-use serde_json::json;
 use tokio::sync::broadcast::Sender;
-use rand::Rng;
 
 use domain::{CombatState, ItemBucket, RoomId};
 
-use crate::state::{Player, ServerState, START_ROOM};
-use crate::world::WorldData;
-use crate::events::{to_room, to_all, GlobalEvent};
-use crate::logging::log_event;
+use crate::events::{to_all, to_room, GlobalEvent};
 use crate::handlers::board::process_board_quest_kill;
 use crate::handlers::player_events::player_stats_event;
 use crate::handlers::quest_core::record_kill_for_quests;
 use crate::handlers::quest_log::quest_data_event;
 use crate::handlers::wire::presence_roster_line;
+use crate::logging::log_event;
+use crate::state::{Player, ServerState, START_ROOM};
+use crate::world::WorldData;
 
 pub(crate) fn respawn_player_at_start(player: &mut crate::state::Player) {
     let respawn_hp = (player.max_hp * 30 / 100).max(1);
@@ -63,7 +63,9 @@ pub(crate) fn notify_player_respawn(
         Some(addr),
         format!(
             "EVT ROOM POS {} {} {}\n",
-            username, crate::state::DEATH_RESPAWN_X as i64, crate::state::DEATH_RESPAWN_Y as i64
+            username,
+            crate::state::DEATH_RESPAWN_X as i64,
+            crate::state::DEATH_RESPAWN_Y as i64
         ),
         RoomId::from(START_ROOM),
     );
@@ -79,7 +81,8 @@ pub(crate) fn kill_player(
     tx: &Sender<GlobalEvent>,
 ) -> String {
     state.active_combats.remove(&addr);
-    let (username, skin, old_room, final_stats) = if let Some(player) = state.players.get_mut(&addr) {
+    let (username, skin, old_room, final_stats) = if let Some(player) = state.players.get_mut(&addr)
+    {
         let username = player.username.clone();
         let skin = player.skin.clone();
         let old_room = player.current_room.clone();
@@ -91,7 +94,12 @@ pub(crate) fn kill_player(
         };
         (username, skin, old_room, final_stats)
     } else {
-        (String::new(), String::new(), RoomId::from(START_ROOM), String::new())
+        (
+            String::new(),
+            String::new(),
+            RoomId::from(START_ROOM),
+            String::new(),
+        )
     };
     if !username.is_empty() {
         notify_player_respawn(tx, addr, old_room, &username, &skin);
@@ -147,11 +155,13 @@ pub(crate) fn roll_drops(
     let mut drop_names = Vec::new();
     for drop in drops {
         if rand::thread_rng().gen_range(1..=100) <= drop.chance {
-            let bucket = world.item_by_id(&drop.item_id)
+            let bucket = world
+                .item_by_id(&drop.item_id)
                 .map(|i| i.bucket())
                 .unwrap_or(ItemBucket::Item);
             player.inventory.add(drop.item_id.clone(), bucket);
-            let nom = world.item_by_id(&drop.item_id)
+            let nom = world
+                .item_by_id(&drop.item_id)
                 .map(|i| i.name.clone())
                 .unwrap_or_else(|| drop.item_id.to_string());
             drop_names.push(nom);

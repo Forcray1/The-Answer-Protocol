@@ -1,8 +1,11 @@
+use crate::combat::components::{
+    CombatBtnSlot, CombatButtonVisual, CombatEnemySpritePos, CombatEnemyVisual, CombatMessageText,
+    CombatPlayerSprite, EnemyHpBarFill, EnemyHpText, PlayerHpBarFill, PlayerHpText,
+};
+use crate::combat::state::{ChargePhase, CombatResource, MenuLevel, TurnSequence};
 use crate::ui::PlayerStats;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use crate::combat::components::{CombatBtnSlot, CombatButtonVisual, CombatEnemySpritePos, CombatEnemyVisual, CombatMessageText, CombatPlayerSprite, EnemyHpBarFill, EnemyHpText, PlayerHpBarFill, PlayerHpText};
-use crate::combat::state::{ChargePhase, CombatResource, MenuLevel, TurnSequence};
 
 pub(crate) fn animate_combat_entities(
     time: Res<Time>,
@@ -52,9 +55,36 @@ pub(crate) fn animate_combat_entities(
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type EnemyHpTextQuery<'w, 's> = Query<'w, 's, &'static mut Text, ( With<EnemyHpText>, Without<PlayerHpText>, Without<CombatMessageText>, )>;
-type PlayerHpTextQuery<'w, 's> = Query<'w, 's, &'static mut Text, ( With<PlayerHpText>, Without<EnemyHpText>, Without<CombatMessageText>, )>;
-type CombatMessageQuery<'w, 's> = Query<'w, 's, &'static mut Text, ( With<CombatMessageText>, Without<EnemyHpText>, Without<PlayerHpText>, )>;
+type EnemyHpTextQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<EnemyHpText>,
+        Without<PlayerHpText>,
+        Without<CombatMessageText>,
+    ),
+>;
+type PlayerHpTextQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<PlayerHpText>,
+        Without<EnemyHpText>,
+        Without<CombatMessageText>,
+    ),
+>;
+type CombatMessageQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<CombatMessageText>,
+        Without<EnemyHpText>,
+        Without<PlayerHpText>,
+    ),
+>;
 
 /// The three text widgets refreshed by `update_combat_hp_bars`, grouped to keep the
 /// system's parameter list short (clippy::too_many_arguments).
@@ -86,7 +116,9 @@ pub(crate) fn update_combat_hp_bars(
         combat.message_timer -= time.delta_seconds();
     }
 
-    if let Ok(mut text) = msg_text_q.get_single_mut() && !text.sections.is_empty() {
+    if let Ok(mut text) = msg_text_q.get_single_mut()
+        && !text.sections.is_empty()
+    {
         text.sections[0].value = combat.combat_message.clone();
     }
 
@@ -98,7 +130,9 @@ pub(crate) fn update_combat_hp_bars(
     if let Ok(mut style) = enemy_fill_q.get_single_mut() {
         style.width = Val::Percent(e_pct);
     }
-    if let Ok(mut text) = enemy_text_q.get_single_mut() && !text.sections.is_empty() {
+    if let Ok(mut text) = enemy_text_q.get_single_mut()
+        && !text.sections.is_empty()
+    {
         text.sections[0].value =
             format!("HP : {} / {}", combat.enemy_hp.max(0), combat.enemy_max_hp);
     }
@@ -111,7 +145,9 @@ pub(crate) fn update_combat_hp_bars(
     if let Ok(mut style) = player_fill_q.get_single_mut() {
         style.width = Val::Percent(p_pct);
     }
-    if let Ok(mut text) = player_text_q.get_single_mut() && !text.sections.is_empty() {
+    if let Ok(mut text) = player_text_q.get_single_mut()
+        && !text.sections.is_empty()
+    {
         text.sections[0].value = format!("HP : {} / {}", stats.hp.max(0), stats.max_hp);
     }
 }

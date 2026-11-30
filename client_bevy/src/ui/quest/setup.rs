@@ -1,6 +1,10 @@
-use bevy::prelude::*;
 use crate::ui::close_button::CloseButton;
-use crate::ui::quest::components::{QUEST_BG, QUEST_BORDER, QUEST_DETAIL_TEXT, QUEST_DETAIL_TITLE, QUEST_PARCHMENT, QUEST_TITLE_COLOR, QuestDetailDescription, QuestDetailObjective, QuestDetailTitle, QuestEmptyText, QuestListPanel, QuestUiRoot};
+use crate::ui::quest::components::{
+    QUEST_BG, QUEST_BORDER, QUEST_DETAIL_TEXT, QUEST_DETAIL_TITLE, QUEST_PARCHMENT,
+    QUEST_TITLE_COLOR, QuestDetailDescription, QuestDetailObjective, QuestDetailTitle,
+    QuestEmptyText, QuestListPanel, QuestUiRoot,
+};
+use bevy::prelude::*;
 /// Left side of the journal: the list of quests.
 fn spawn_quest_list_panel(left: &mut ChildBuilder) {
     // Quest list container
@@ -216,12 +220,7 @@ fn spawn_quest_window(window: &mut ChildBuilder) {
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::Center,
-                padding: UiRect::new(
-                    Val::Px(12.0),
-                    Val::Px(12.0),
-                    Val::Px(8.0),
-                    Val::Px(12.0),
-                ),
+                padding: UiRect::new(Val::Px(12.0), Val::Px(12.0), Val::Px(8.0), Val::Px(12.0)),
                 border: UiRect::bottom(Val::Px(2.0)),
                 margin: UiRect::bottom(Val::Px(12.0)),
                 ..default()
@@ -244,7 +243,6 @@ fn spawn_quest_window(window: &mut ChildBuilder) {
         })
         .with_children(spawn_quest_split);
 }
-
 
 pub(crate) fn setup_quest_ui(mut commands: Commands) {
     commands

@@ -1,8 +1,12 @@
+use crate::combat::components::{
+    CombatBtnSlot, CombatButtonVisual, CombatCursorVisual, CombatEnemySpritePos, CombatEnemyVisual,
+    CombatEntity, CombatMessageText, CombatPlayerSprite, EnemyHpBarFill, EnemyHpText,
+    PlayerHpBarFill, PlayerHpText,
+};
+use crate::combat::state::{COMBAT_Z_BG, COMBAT_Z_ENTITIES, CombatResource};
 use crate::player::{LocalPlayerName, LocalPlayerSkin};
 use crate::ui::PlayerStats;
 use bevy::prelude::*;
-use crate::combat::components::{CombatBtnSlot, CombatButtonVisual, CombatCursorVisual, CombatEnemySpritePos, CombatEnemyVisual, CombatEntity, CombatMessageText, CombatPlayerSprite, EnemyHpBarFill, EnemyHpText, PlayerHpBarFill, PlayerHpText};
-use crate::combat::state::{COMBAT_Z_BG, COMBAT_Z_ENTITIES, CombatResource};
 
 /// full-screen background image.
 fn spawn_arena_background(
@@ -151,11 +155,7 @@ fn spawn_arena_player(
 }
 
 /// enemy on the right (sprite, name tag and hp bar).
-fn spawn_arena_enemy(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    combat: &CombatResource,
-) {
+fn spawn_arena_enemy(commands: &mut Commands, asset_server: &AssetServer, combat: &CombatResource) {
     // Enemy on the RIGHT
     let enemy_texture: Handle<Image> =
         asset_server.load(format!("mob/{}.png", combat.combat_sprite));
@@ -367,10 +367,7 @@ fn spawn_arena_action_menu(
 }
 
 /// banner at the bottom that shows what happens.
-fn spawn_arena_log_banner(
-    commands: &mut Commands,
-    combat: &CombatResource,
-) {
+fn spawn_arena_log_banner(commands: &mut Commands, combat: &CombatResource) {
     // Combat Log Banner (status / feedback at the bottom of the screen)
     commands
         .spawn((

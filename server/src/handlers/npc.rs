@@ -1,23 +1,25 @@
 //! NPC interaction: `INTERACT`, `TALK` and `ANSWER`.
 
-use std::net::SocketAddr;
 use serde_json::json;
+use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
 use domain::quest::QuestStage;
 use domain::ItemId;
 
 use crate::errors;
-use crate::state::ServerState;
-use crate::world::WorldData;
 use crate::events::{to_player, GlobalEvent};
 use crate::handlers::board::handle_board_quests;
 use crate::handlers::combat::start_combat;
-use crate::handlers::player_events::{get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event};
+use crate::handlers::player_events::{
+    get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event,
+};
 use crate::handlers::quest_core::{advance_quest_stage, complete_staged_quest, start_quest};
 use crate::handlers::quest_talk::resolve_talk_quests;
 use crate::handlers::shop::shop_event;
 use crate::handlers::util::ci_eq;
+use crate::state::ServerState;
+use crate::world::WorldData;
 
 /// Selects the most relevant conditional dialogue block for an NPC
 /// based on the current stage of the first active quest linked to this NPC.
@@ -32,7 +34,8 @@ pub(crate) fn pick_quest_dialogue<'a>(
         if let Some(qd) = npc
             .quest_dialogues
             .iter()
-            .find(|qd| &qd.quest_id == qid && qd.stage == 254) {
+            .find(|qd| &qd.quest_id == qid && qd.stage == 254)
+        {
             return Some(qd);
         }
     }
@@ -51,7 +54,8 @@ pub(crate) fn pick_quest_dialogue<'a>(
 
         if player.completed_quests.contains(&q.id) {
             if q.giver_id.as_ref() == Some(&npc.id)
-                && player.inventory.contains(&ItemId::from("dragon_eye")) {
+                && player.inventory.contains(&ItemId::from("dragon_eye"))
+            {
                 let maybe = npc
                     .quest_dialogues
                     .iter()
@@ -152,7 +156,11 @@ pub(crate) fn handle_talk(
         };
         to_player(
             tx,
-            format!("EVT DIALOGUE {} {}\n", npc.name.replace(' ', "_"), lines.join("|")),
+            format!(
+                "EVT DIALOGUE {} {}\n",
+                npc.name.replace(' ', "_"),
+                lines.join("|")
+            ),
             addr,
         );
         return format!(
@@ -182,11 +190,7 @@ pub(crate) fn handle_talk(
         dialogue_text = lines.join(" ");
         let pages = lines.join("|");
         if qd.choices.is_empty() {
-            to_player(
-                tx,
-                format!("EVT DIALOGUE {} {}\n", npc_key, pages),
-                addr,
-            );
+            to_player(tx, format!("EVT DIALOGUE {} {}\n", npc_key, pages), addr);
         } else {
             // Choice dialogue: `EVT DIALOGUE_CHOICE <npc_key> <pages>||CHOICES||<text>:<answer>|...`
             let choices_str = qd
@@ -229,7 +233,8 @@ pub(crate) fn handle_talk(
         for q in &world.world.quests {
             if q.giver_id.as_ref() == Some(&npc.id)
                 && !player.completed_quests.contains(&q.id)
-                && !player.quest_progress.iter().any(|p| p.quest_id == q.id) {
+                && !player.quest_progress.iter().any(|p| p.quest_id == q.id)
+            {
                 start_quest(addr, q, player, tx);
             }
         }
@@ -312,7 +317,8 @@ pub(crate) fn handle_answer(
         if let Some(domain::quest::StageObjective::AnswerDialogue {
             npc,
             expected_answer,
-        }) = &stage_def.objective {
+        }) = &stage_def.objective
+        {
             if ci_eq(npc.as_str(), &npc_id) {
                 let is_last = q.stages.iter().all(|s| s.stage <= stage_num);
                 return Some((
@@ -340,19 +346,11 @@ pub(crate) fn handle_answer(
                         } else {
                             return errors::NOT_CONNECTED.to_string();
                         }
-                        to_player(
-                            tx,
-                            format!("EVT QUEST_RESET {}\n", quest_id),
-                            addr,
-                        );
+                        to_player(tx, format!("EVT QUEST_RESET {}\n", quest_id), addr);
                     }
                     if !cfg.dialogue.is_empty() {
                         let pages = cfg.dialogue.join("|");
-                        to_player(
-                            tx,
-                            format!("EVT DIALOGUE {} {}\n", npc_id, pages),
-                            addr,
-                        );
+                        to_player(tx, format!("EVT DIALOGUE {} {}\n", npc_id, pages), addr);
                     }
                 }
                 out.push_str("OK wrong_answer\n");
@@ -418,7 +416,8 @@ pub(crate) fn handle_interact(
         if role == "board"
             || (found_npc.as_ref().is_some_and(|n| {
                 ci_eq(n.id.as_str(), "Panneau") || ci_eq(n.id.as_str(), "panneau")
-            })) {
+            }))
+        {
             handle_board_quests(addr, state)
         } else {
             handle_talk(addr, cible, state, world, tx)

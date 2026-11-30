@@ -1,6 +1,8 @@
-use bevy::prelude::*;
 use crate::net::NetworkSender;
-use crate::ui::inventory::components::{InventoryGoldText, InventoryState, StatPointsText, StatResetBtn, StatUpBtn, StatValueText};
+use crate::ui::inventory::components::{
+    InventoryGoldText, InventoryState, StatPointsText, StatResetBtn, StatUpBtn, StatValueText,
+};
+use bevy::prelude::*;
 
 pub(crate) fn handle_char_stats(
     mut events: EventReader<crate::net::ServerMessageEvent>,
@@ -44,7 +46,9 @@ pub(crate) fn handle_gold_event(
     mut gold_q: Query<&mut Text, With<InventoryGoldText>>,
 ) {
     for ev in events.read() {
-        if let Some(rest) = ev.0.strip_prefix("EVT GOLD ") && let Ok(gold) = rest.trim().parse::<i32>() {
+        if let Some(rest) = ev.0.strip_prefix("EVT GOLD ")
+            && let Ok(gold) = rest.trim().parse::<i32>()
+        {
             inv_state.player_gold = gold;
             if let Ok(mut t) = gold_q.get_single_mut() {
                 t.sections[0].value = gold.to_string();
@@ -59,7 +63,9 @@ pub(crate) fn handle_stat_points_event(
     mut statup_btn_q: Query<&mut Visibility, With<StatUpBtn>>,
 ) {
     for ev in events.read() {
-        if let Some(rest) = ev.0.strip_prefix("EVT STAT_POINTS ") && let Ok(points) = rest.trim().parse::<i32>() {
+        if let Some(rest) = ev.0.strip_prefix("EVT STAT_POINTS ")
+            && let Ok(points) = rest.trim().parse::<i32>()
+        {
             if let Ok(mut t) = sp_text_q.get_single_mut() {
                 t.sections[0].value = points.to_string();
             }
@@ -77,7 +83,16 @@ pub(crate) fn handle_stat_points_event(
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type StatUpButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static StatUpBtn, &'static mut BackgroundColor), (Changed<Interaction>, With<Button>)>;
+type StatUpButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Interaction,
+        &'static StatUpBtn,
+        &'static mut BackgroundColor,
+    ),
+    (Changed<Interaction>, With<Button>),
+>;
 
 pub(crate) fn handle_statup_click(
     mut btn_q: StatUpButtonQuery,
@@ -95,7 +110,12 @@ pub(crate) fn handle_statup_click(
     }
 }
 
-type StatResetButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static mut BackgroundColor), (Changed<Interaction>, With<StatResetBtn>)>;
+type StatResetButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static mut BackgroundColor),
+    (Changed<Interaction>, With<StatResetBtn>),
+>;
 
 pub(crate) fn handle_statreset_click(
     mut btn_q: StatResetButtonQuery,

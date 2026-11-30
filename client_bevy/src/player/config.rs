@@ -6,7 +6,6 @@ pub(crate) const DEFAULT_SKIN: &str = "default";
 
 pub(crate) const DEFAULT_NAME: &str = "Player";
 
-
 pub(crate) const DIR_FOLDERS: [&str; 4] = ["backward", "forward", "left", "right"];
 
 pub(crate) const FRAME_COUNT: usize = 4;

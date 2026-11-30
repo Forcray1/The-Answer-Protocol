@@ -1,5 +1,5 @@
-use bevy::prelude::*;
 use crate::player::config::FRAME_COUNT;
+use bevy::prelude::*;
 
 #[derive(Component)]
 pub struct LocalPlayer;

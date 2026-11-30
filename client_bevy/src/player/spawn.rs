@@ -1,11 +1,17 @@
-use bevy::prelude::*;
 use crate::game::{parse_look, session_field};
 use crate::map::YSort;
 use crate::menu::LoginData;
 use crate::net::ServerMessageEvent;
-use crate::player::components::{LocalPlayer, LocalPlayerName, LocalPlayerSkin, PendingDeathRespawn, PlayerAnimation, PlayerName, RemotePlayer};
-use crate::player::config::{ANIM_FRAME_TIME, DEFAULT_NAME, DEFAULT_SKIN, DIR_FOLDERS, FRAME_COUNT, NAME_Y_OFFSET, NAME_Z_OFFSET, PLAYER_RENDER_SIZE, SKIN_FOLDER, SPAWN_POINT};
+use crate::player::components::{
+    LocalPlayer, LocalPlayerName, LocalPlayerSkin, PendingDeathRespawn, PlayerAnimation,
+    PlayerName, RemotePlayer,
+};
+use crate::player::config::{
+    ANIM_FRAME_TIME, DEFAULT_NAME, DEFAULT_SKIN, DIR_FOLDERS, FRAME_COUNT, NAME_Y_OFFSET,
+    NAME_Z_OFFSET, PLAYER_RENDER_SIZE, SKIN_FOLDER, SPAWN_POINT,
+};
 use crate::player::movement::HeldDirections;
+use bevy::prelude::*;
 
 pub(crate) fn spawn_local_player_on_connect(
     mut commands: Commands,
@@ -95,7 +101,10 @@ pub(crate) fn spawn_player_visual(
         .id()
 }
 
-pub(crate) fn load_skin_textures(asset_server: &AssetServer, skin: &str) -> [[Handle<Image>; FRAME_COUNT]; 4] {
+pub(crate) fn load_skin_textures(
+    asset_server: &AssetServer,
+    skin: &str,
+) -> [[Handle<Image>; FRAME_COUNT]; 4] {
     std::array::from_fn(|dir| {
         std::array::from_fn(|frame| {
             asset_server.load(format!(

@@ -167,9 +167,7 @@ fn animate_transition(
             // Keep screen black while waiting.
             sprite.color.set_a(1.0);
 
-            let move_rejected = server_events
-                .read()
-                .any(|ev| ev.0.starts_with("ERR "));
+            let move_rejected = server_events.read().any(|ev| ev.0.starts_with("ERR "));
             if move_rejected {
                 if let Ok(mut player_tf) = player_q.get_single_mut() {
                     player_tf.translation.x = TEMPLE_GATE_REJECT_POINT.x;

@@ -1,9 +1,11 @@
-use bevy::prelude::*;
 use crate::combat::CombatResource;
 use crate::net::{NetworkSender, ServerMessageEvent};
 use crate::player::LocalPlayerName;
-use crate::ui::chat::components::{ChatInputContainer, ChatTabButton, TerminalInputText, TerminalLogText, TerminalUiRoot};
+use crate::ui::chat::components::{
+    ChatInputContainer, ChatTabButton, TerminalInputText, TerminalLogText, TerminalUiRoot,
+};
 use crate::ui::chat::state::{ChatChannel, ChatConsole, ChatFadeState, ChatHistory};
+use bevy::prelude::*;
 
 pub(crate) fn toggle_chat(
     keys: Res<ButtonInput<KeyCode>>,
@@ -11,7 +13,9 @@ pub(crate) fn toggle_chat(
     mut fade_state: ResMut<ChatFadeState>,
     combat: Option<Res<CombatResource>>,
 ) {
-    if let Some(ref combat) = combat && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None) {
+    if let Some(ref combat) = combat
+        && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None)
+    {
         return;
     }
     if console.terminal_open {
@@ -45,7 +49,9 @@ pub(crate) fn toggle_terminal(
     mut query: Query<&mut Visibility, With<TerminalUiRoot>>,
     combat: Option<Res<CombatResource>>,
 ) {
-    if let Some(ref combat) = combat && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None) {
+    if let Some(ref combat) = combat
+        && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None)
+    {
         return;
     }
     let toggle_pressed = keys.just_pressed(KeyCode::F1)
@@ -75,7 +81,12 @@ pub(crate) fn toggle_terminal(
 
 // Named query types: they keep the system signatures short and readable
 // (a long inline Query type triggers clippy::type_complexity).
-type ChatTabButtonQuery<'w, 's> = Query<'w, 's, (&'static Interaction, &'static ChatTabButton), (Changed<Interaction>, With<Button>)>;
+type ChatTabButtonQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Interaction, &'static ChatTabButton),
+    (Changed<Interaction>, With<Button>),
+>;
 
 pub(crate) fn handle_tab_clicks(
     interaction_q: ChatTabButtonQuery,
@@ -83,7 +94,9 @@ pub(crate) fn handle_tab_clicks(
     mut fade_state: ResMut<ChatFadeState>,
     combat: Option<Res<CombatResource>>,
 ) {
-    if let Some(ref combat) = combat && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None) {
+    if let Some(ref combat) = combat
+        && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None)
+    {
         return;
     }
     for (interaction, btn) in &interaction_q {
@@ -101,7 +114,9 @@ pub(crate) fn handle_input_clicks(
     mut fade_state: ResMut<ChatFadeState>,
     combat: Option<Res<CombatResource>>,
 ) {
-    if let Some(ref combat) = combat && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None) {
+    if let Some(ref combat) = combat
+        && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None)
+    {
         return;
     }
     for interaction in &interaction_q {
@@ -121,7 +136,9 @@ pub(crate) fn handle_terminal_inputs(
     mut log_query: Query<&mut Text, (With<TerminalLogText>, Without<TerminalInputText>)>,
     combat: Option<Res<CombatResource>>,
 ) {
-    if let Some(ref combat) = combat && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None) {
+    if let Some(ref combat) = combat
+        && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None)
+    {
         return;
     }
     if !console.terminal_open {
@@ -197,7 +214,9 @@ pub(crate) fn handle_inputs(
     local_name: Res<LocalPlayerName>,
     combat: Option<Res<CombatResource>>,
 ) {
-    if let Some(ref combat) = combat && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None) {
+    if let Some(ref combat) = combat
+        && (combat.in_combat || combat.phase != crate::combat::CombatTransitionPhase::None)
+    {
         return;
     }
     if !console.open || console.terminal_open {

@@ -98,11 +98,7 @@ async fn send(writer: &mut OwnedWriteHalf, message: &str) -> Result<(), Disconne
 }
 
 /// Logs `ABUSE_PATTERN` when one IP opens 5+ connections within 10 seconds.
-pub fn note_connection(
-    recent: &mut HashMap<String, VecDeque<Instant>>,
-    ip: &str,
-    now: Instant,
-) {
+pub fn note_connection(recent: &mut HashMap<String, VecDeque<Instant>>, ip: &str, now: Instant) {
     let entries = recent.entry(ip.to_string()).or_default();
     while entries
         .front()
@@ -193,7 +189,11 @@ async fn disconnect(
         return;
     };
     save_player_to_db(pool, &player).await;
-    log_event("DISCONNECT", &player.username, json!({"reason": cause.reason()}));
+    log_event(
+        "DISCONNECT",
+        &player.username,
+        json!({"reason": cause.reason()}),
+    );
     to_room(
         tx,
         Some(addr),
@@ -203,7 +203,11 @@ async fn disconnect(
     to_all(
         tx,
         Some(addr),
-        format!("EVT GLOBAL CHAT Server {} {}\n", player.username, cause.chat_suffix()),
+        format!(
+            "EVT GLOBAL CHAT Server {} {}\n",
+            player.username,
+            cause.chat_suffix()
+        ),
     );
     to_all(tx, Some(addr), player_count_event(player_count));
 }
@@ -279,8 +283,7 @@ async fn run_line(
     }
     let (response, should_quit) = match command {
         GameCommand::Connect { username, password } => {
-            let response =
-                process_connect(addr, username, password, state, world, tx, pool).await;
+            let response = process_connect(addr, username, password, state, world, tx, pool).await;
             (response, false)
         }
         other => {

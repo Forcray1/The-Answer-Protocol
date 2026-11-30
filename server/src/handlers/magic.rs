@@ -1,21 +1,26 @@
 //! Magic attack (scales on special damage / special defense).
 
+use serde_json::json;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
-use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
 use domain::RoomId;
 
 use crate::errors;
-use crate::state::{ServerState, START_ROOM};
-use crate::world::WorldData;
 use crate::events::GlobalEvent;
-use crate::handlers::combat::{check_attack_target, damage_after_defense, handle_stunned_turn, heavy_bonus_damage, set_in_combat};
-use crate::handlers::outcome::{announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill};
+use crate::handlers::combat::{
+    check_attack_target, damage_after_defense, handle_stunned_turn, heavy_bonus_damage,
+    set_in_combat,
+};
+use crate::handlers::outcome::{
+    announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill,
+};
 use crate::handlers::player_events::{player_special_attack_total, player_stats_event};
 use crate::handlers::util::ci_eq;
 use crate::handlers::wire::forced_move_snapshot;
+use crate::state::{ServerState, START_ROOM};
+use crate::world::WorldData;
 
 pub(crate) fn handle_attack_magic(
     addr: SocketAddr,
@@ -60,7 +65,8 @@ pub(crate) fn resolve_magic_attack(
     if let Some(player) = state.players.get(&addr) {
         if player
             .last_attack
-            .is_some_and(|last| last.elapsed() < Duration::from_millis(1000)) {
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(1000))
+        {
             on_cooldown = true;
         }
     }
@@ -83,7 +89,8 @@ pub(crate) fn resolve_magic_attack(
         for npc_id in npcs_in_room {
             if let Some(npc) = world.npc_by_id(npc_id) {
                 if npc.role == "enemy"
-                    && (ci_eq(npc.id.as_str(), &cible) || ci_eq(&npc.name, &cible)) {
+                    && (ci_eq(npc.id.as_str(), &cible) || ci_eq(&npc.name, &cible))
+                {
                     monster_id_found = Some(npc.id.clone());
                     monster_name = npc.name.clone();
                     monster_damage = npc.damage.unwrap_or(5);

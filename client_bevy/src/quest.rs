@@ -52,7 +52,7 @@ impl QuestTracker {
     }
 }
 
-// Internal Event 
+// Internal Event
 
 /// Fired every time a quest changes stage.
 #[derive(Event)]

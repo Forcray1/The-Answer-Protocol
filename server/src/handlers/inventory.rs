@@ -1,17 +1,19 @@
 //! Inventory commands: `INVENTORY`, `INFO`, `EQUIPMENT`, `TAKE`, `DROP`, `USE`, `STATUP`, `STATRESET`.
 
-use std::net::SocketAddr;
 use serde_json::json;
+use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
 use crate::errors;
-use crate::state::ServerState;
-use domain::CombatState;
-use crate::world::WorldData;
 use crate::events::{to_player, to_room, GlobalEvent};
-use crate::logging::log_event;
-use crate::handlers::player_events::{get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event, player_stats_event};
+use crate::handlers::player_events::{
+    get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event, player_stats_event,
+};
 use crate::handlers::quest_core::quest_item_collected;
+use crate::logging::log_event;
+use crate::state::ServerState;
+use crate::world::WorldData;
+use domain::CombatState;
 
 pub(crate) fn handle_inventory(addr: SocketAddr, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
@@ -34,7 +36,12 @@ pub(crate) fn handle_inventory(addr: SocketAddr, state: &ServerState, world: &Wo
     )
 }
 
-pub(crate) fn handle_info(addr: SocketAddr, cible: String, state: &ServerState, world: &WorldData) -> String {
+pub(crate) fn handle_info(
+    addr: SocketAddr,
+    cible: String,
+    state: &ServerState,
+    world: &WorldData,
+) -> String {
     let Some(player) = state.players.get(&addr) else {
         return errors::NOT_CONNECTED.to_string();
     };
@@ -105,7 +112,9 @@ pub(crate) fn handle_take(
     let uid = items_in_room[index].uid;
     let is_quest_item = item.r#type == crate::world::ItemType::Quest;
     if is_quest_item {
-        items_in_room[index].collected_by.insert(player.username.clone());
+        items_in_room[index]
+            .collected_by
+            .insert(player.username.clone());
     } else {
         items_in_room.remove(index);
     }
@@ -114,8 +123,7 @@ pub(crate) fn handle_take(
     log_event("TAKE", &player.username, json!({"item_id": item.id}));
     let mut quest_events = String::new();
     for q in &world.world.quests {
-        if let crate::world::QuestObjective::FetchItem { item: target_id } =
-            &q.objective {
+        if let crate::world::QuestObjective::FetchItem { item: target_id } = &q.objective {
             if target_id == &item.id && !player.completed_quests.contains(&q.id) {
                 player.completed_quests.push(q.id.clone());
                 if let Some(xp) = q.reward_exp {
@@ -187,9 +195,7 @@ pub(crate) fn handle_drop(
                 Some(addr),
                 format!(
                     "EVT ROOM CHAT {} [{}] has dropped {}\n",
-                    player.username,
-                    player.username,
-                    item.name
+                    player.username, player.username, item.name
                 ),
                 current_room_id.clone(),
             );
@@ -253,11 +259,7 @@ pub(crate) fn handle_use(
     let actual_heal = player.hp - old_hp;
     let stats_evt = player_stats_event(player);
     let inv_evt = get_inv_data_event(player, world);
-    to_player(
-        tx,
-        format!("{}{}", stats_evt, inv_evt),
-        addr,
-    );
+    to_player(tx, format!("{}{}", stats_evt, inv_evt), addr);
     format!(
         "OK Used {}. Restored {} HP. (HP: {}/{})\n",
         item_def.name, actual_heal, player.hp, player.max_hp

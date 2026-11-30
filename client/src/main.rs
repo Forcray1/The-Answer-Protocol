@@ -70,6 +70,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn should_print_server_line(line: &str) -> bool {
-    !(line.starts_with("EVT ROOM POS ")
-        || line.starts_with("EVT ROOM PRESENCE ROSTER "))
+    !(line.starts_with("EVT ROOM POS ") || line.starts_with("EVT ROOM PRESENCE ROSTER "))
 }

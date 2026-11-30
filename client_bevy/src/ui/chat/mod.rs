@@ -13,8 +13,8 @@ pub(crate) use setup::*;
 pub(crate) use state::*;
 pub(crate) use view::*;
 
-use bevy::prelude::*;
 use crate::AppState;
+use bevy::prelude::*;
 
 pub(crate) const MAX_CHAT_LINES: usize = 10;
 

@@ -1,11 +1,13 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
 use crate::loading::{RoomTransition, RoomTransitionRequest};
 use crate::net::NetworkSender;
 use crate::player::animation::animate;
 use crate::player::arrival::arrival_point;
 use crate::player::components::{LocalPlayer, PlayerAnimation, PosSendTimer};
-use crate::player::config::{COLLISION_STEP, FOOT_HALF_H, FOOT_HALF_W, FOOT_OFFSET_Y, MAP_HALF_H, MAP_HALF_W, PLAYER_SPEED};
+use crate::player::config::{
+    COLLISION_STEP, FOOT_HALF_H, FOOT_HALF_W, FOOT_OFFSET_Y, MAP_HALF_H, MAP_HALF_W, PLAYER_SPEED,
+};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dir {

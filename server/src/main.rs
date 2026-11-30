@@ -78,7 +78,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut recent_connections: HashMap<String, VecDeque<Instant>> = HashMap::new();
     loop {
         let (socket, addr) = listener.accept().await?;
-        connection::note_connection(&mut recent_connections, &addr.ip().to_string(), Instant::now());
+        connection::note_connection(
+            &mut recent_connections,
+            &addr.ip().to_string(),
+            Instant::now(),
+        );
 
         tokio::spawn(connection::handle_client(
             socket,

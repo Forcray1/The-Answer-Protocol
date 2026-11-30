@@ -169,8 +169,7 @@ fn read_network_messages(
 }
 
 fn should_print_network_line(message: &str) -> bool {
-    !(message.starts_with("EVT ROOM POS ")
-        || message.starts_with("EVT ROOM PRESENCE ROSTER "))
+    !(message.starts_with("EVT ROOM POS ") || message.starts_with("EVT ROOM PRESENCE ROSTER "))
 }
 
 /// QUIT (`OK bye`) or a dropped connection while playing: back to the login screen.

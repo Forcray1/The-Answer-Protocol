@@ -1,25 +1,22 @@
 //! `GROUP` commands.
 
-use std::net::SocketAddr;
 use serde_json::json;
+use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
 use domain::{Group, GroupId, PlayerId};
 
 use crate::errors;
-use crate::state::ServerState;
 use crate::events::{to_group, to_player, to_player_from, GlobalEvent};
 use crate::handlers::util::ci_eq;
+use crate::state::ServerState;
 
 /// The leader is the oldest member: the creator, then the next one when they leave.
 fn is_leader(group: &Group, name: &str) -> bool {
     group.members.first().is_some_and(|id| ci_eq(&id.0, name))
 }
 
-pub(crate) fn handle_group_create(
-    addr: SocketAddr,
-    state: &mut ServerState,
-) -> String {
+pub(crate) fn handle_group_create(addr: SocketAddr, state: &mut ServerState) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
         return errors::NOT_CONNECTED.to_string();
     };

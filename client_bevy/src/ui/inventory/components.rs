@@ -45,8 +45,7 @@ impl InventoryTab {
             InventoryTab::Medaillon => slot == "medaillon",
             InventoryTab::Consumables => consumable,
             InventoryTab::Other => {
-                !consumable
-                    && !matches!(slot, "weapon" | "chest" | "medaillon" | "key")
+                !consumable && !matches!(slot, "weapon" | "chest" | "medaillon" | "key")
             }
             InventoryTab::KeyItems => slot == "key",
         }
