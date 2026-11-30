@@ -28,14 +28,14 @@ pub(crate) fn handle_attack_heavy(
     } else {
         resolve_attack(addr, cible, true, state, world, tx)
     };
-    if response.starts_with("S: ERR") {
+    if response.starts_with("ERR ") {
         return response;
     }
     // The stun only applies when the fight goes on.
     match state.players.get_mut(&addr) {
         Some(player) if matches!(player.combat, CombatState::InCombat { .. }) => {
             player.stunned_turns = 1;
-            format!("{}S: EVT COMBAT STUN_APPLIED 1\n", response)
+            format!("{}EVT COMBAT STUN_APPLIED 1\n", response)
         }
         _ => response,
     }

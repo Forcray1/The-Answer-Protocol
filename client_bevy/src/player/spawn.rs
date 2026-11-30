@@ -1,8 +1,10 @@
 use bevy::prelude::*;
+use crate::game::{parse_look, session_field};
 use crate::map::YSort;
+use crate::menu::LoginData;
 use crate::net::ServerMessageEvent;
 use crate::player::components::{LocalPlayer, LocalPlayerName, LocalPlayerSkin, PendingDeathRespawn, PlayerAnimation, PlayerName, RemotePlayer};
-use crate::player::config::{ANIM_FRAME_TIME, CONNECT_OK_PREFIX, DEFAULT_NAME, DEFAULT_SKIN, DIR_FOLDERS, FRAME_COUNT, NAME_Y_OFFSET, NAME_Z_OFFSET, PLAYER_RENDER_SIZE, SKIN_FOLDER, SPAWN_POINT};
+use crate::player::config::{ANIM_FRAME_TIME, DEFAULT_NAME, DEFAULT_SKIN, DIR_FOLDERS, FRAME_COUNT, NAME_Y_OFFSET, NAME_Z_OFFSET, PLAYER_RENDER_SIZE, SKIN_FOLDER, SPAWN_POINT};
 use crate::player::movement::HeldDirections;
 
 pub(crate) fn spawn_local_player_on_connect(
@@ -10,29 +12,28 @@ pub(crate) fn spawn_local_player_on_connect(
     mut events: EventReader<ServerMessageEvent>,
     asset_server: Res<AssetServer>,
     mut local_name: ResMut<LocalPlayerName>,
+    login: Res<LoginData>,
     existing: Query<(), With<LocalPlayer>>,
 ) {
+    let mut spawned = !existing.is_empty();
     for ev in events.read() {
-        let Some(rest) = ev.0.strip_prefix(CONNECT_OK_PREFIX) else {
-            continue;
-        };
-        if !existing.is_empty() {
+        let is_session = ev.0.starts_with("EVT SESSION ");
+        // A server that does not send our EVT SESSION extension: the first LOOK reply is enough.
+        if spawned || !(is_session || parse_look(&ev.0).is_some()) {
             continue;
         }
 
-        let mut skin = DEFAULT_SKIN;
-        let mut name = DEFAULT_NAME;
+        let skin = session_field(&ev.0, "skin").unwrap_or(DEFAULT_SKIN);
+        let name = session_field(&ev.0, "name").unwrap_or(if login.username.is_empty() {
+            DEFAULT_NAME
+        } else {
+            &login.username
+        });
         let mut spawn = SPAWN_POINT;
-        for token in rest.split_whitespace() {
-            if let Some(v) = token.strip_prefix("skin=").filter(|v| !v.is_empty()) {
-                skin = v;
-            } else if let Some(v) = token.strip_prefix("name=").filter(|v| !v.is_empty()) {
-                name = v;
-            } else if let Some(v) = token.strip_prefix("pos=") {
-                if let Some((xs, ys)) = v.split_once(',') && let (Ok(x), Ok(y)) = (xs.parse::<f32>(), ys.parse::<f32>()) {
-                    spawn = Vec2::new(x, y);
-                }
-            }
+        if let Some((xs, ys)) = session_field(&ev.0, "pos").and_then(|v| v.split_once(','))
+            && let (Ok(x), Ok(y)) = (xs.parse::<f32>(), ys.parse::<f32>())
+        {
+            spawn = Vec2::new(x, y);
         }
 
         // Keep the spawn explicit and exact: the server is authoritative for the oasis.
@@ -44,6 +45,7 @@ pub(crate) fn spawn_local_player_on_connect(
         commands.insert_resource(LocalPlayerSkin(skin.to_string()));
         let entity = spawn_player_visual(&mut commands, &asset_server, skin, name, spawn);
         commands.entity(entity).insert(LocalPlayer);
+        spawned = true;
     }
 }
 

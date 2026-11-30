@@ -63,8 +63,8 @@ pub struct QuestUpdatedEvent {
 
 // Systems
 
-/// Parses `S: EVT QUEST_UPDATE <quest_id> <stage> <counter>`
-/// and `S: EVT QUEST_RESET <quest_id>` messages, updating the `QuestTracker`.
+/// Parses `EVT QUEST_UPDATE <quest_id> <stage> <counter>`
+/// and `EVT QUEST_RESET <quest_id>` messages, updating the `QuestTracker`.
 fn handle_quest_update_events(
     mut server_events: EventReader<ServerMessageEvent>,
     mut tracker: ResMut<QuestTracker>,
@@ -72,13 +72,13 @@ fn handle_quest_update_events(
 ) {
     for ev in server_events.read() {
         // Quest reset (wrong answer with reset flag)
-        if let Some(quest_id) = ev.0.strip_prefix("S: EVT QUEST_RESET ") {
+        if let Some(quest_id) = ev.0.strip_prefix("EVT QUEST_RESET ") {
             let id = domain::QuestId::from(quest_id.trim());
             tracker.quests.retain(|p| p.quest_id != id);
             continue;
         }
 
-        let Some(rest) = ev.0.strip_prefix("S: EVT QUEST_UPDATE ") else {
+        let Some(rest) = ev.0.strip_prefix("EVT QUEST_UPDATE ") else {
             continue;
         };
         // Format : `<quest_id> <stage_wire> <counter>`

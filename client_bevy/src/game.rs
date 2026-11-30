@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::net::ServerMessageEvent;
+use crate::net::{NetworkSender, ServerMessageEvent};
 
 #[derive(Resource)]
 pub struct GameState {
@@ -35,45 +35,95 @@ fn reset_game_state_on_logout(mut game_state: ResMut<GameState>) {
     *game_state = GameState::default();
 }
 
+/// Room entered according to a server line, without its `loc.` prefix: the reply to MOVE
+/// (`OK room=<id>`) or a move decided by the server, such as a death (`EVT ROOM MOVED <id>`).
+pub fn entered_room(line: &str) -> Option<&str> {
+    let id = line
+        .strip_prefix("OK room=")
+        .or_else(|| line.strip_prefix("EVT ROOM MOVED "))?
+        .split_whitespace()
+        .next()?;
+    Some(room_name(id))
+}
+
+fn room_name(id: &str) -> &str {
+    id.strip_prefix("loc.").unwrap_or(id)
+}
+
+/// Value of `key` in an `EVT SESSION skin=... name=... room=... pos=...` line.
+pub fn session_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.strip_prefix("EVT SESSION ")?
+        .split_whitespace()
+        .find_map(|token| token.strip_prefix(key)?.strip_prefix('='))
+        .filter(|value| !value.is_empty())
+}
+
+/// Reads the reply to LOOK (`OK { "room": {...}, ... }`): room name and exits.
+pub fn parse_look(line: &str) -> Option<(String, Vec<String>)> {
+    let reply: serde_json::Value = serde_json::from_str(line.strip_prefix("OK ")?).ok()?;
+    let room = reply.get("room")?;
+    let id = room.get("id")?.as_str()?;
+    let exits = room.get("exits")?.as_object()?.keys().cloned().collect();
+    Some((room_name(id).to_string(), exits))
+}
+
+/// Follows the current room. LOOK is sent on login and in every new room: its reply is the
+/// standard way to learn the exits.
 fn track_current_room(
     mut events: EventReader<ServerMessageEvent>,
     mut game_state: ResMut<GameState>,
+    sender: Option<Res<NetworkSender>>,
 ) {
     for ev in events.read() {
         let msg = &ev.0;
 
-        let room_info = room_from_connect(msg).or_else(|| room_from_move(msg));
-        if let Some((room, exits)) = room_info && !room.is_empty() && game_state.current_room != room {
-            game_state.current_room = room.to_string();
+        if let Some((room, exits)) = parse_look(msg) {
+            game_state.current_room = room;
             game_state.exits = exits;
-            println!(
-                "[GAME] 🗺️ Current room: {} (exits: {:?})",
-                game_state.current_room, game_state.exits
-            );
+            continue;
+        }
+        if let Some(room) = entered_room(msg).or_else(|| session_field(msg, "room")) {
+            if game_state.current_room != room {
+                game_state.current_room = room.to_string();
+                game_state.exits.clear();
+                println!("[GAME] Current room: {}", game_state.current_room);
+            }
+        } else if msg != "OK connected" {
+            continue;
+        }
+        if let Some(sender) = &sender {
+            let _ = sender.0.send("LOOK\n".to_string());
         }
     }
 }
 
-fn extract_exits(msg: &str) -> Vec<String> {
-    msg.split_whitespace()
-        .find_map(|t| t.strip_prefix("exits="))
-        .map(|s| s.split(',').map(|x| x.to_string()).collect())
-        .unwrap_or_default()
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn room_from_connect(msg: &str) -> Option<(&str, Vec<String>)> {
-    let rest = msg.strip_prefix("S: OK connected")?;
-    let room = rest
-        .split_whitespace()
-        .find_map(|t| t.strip_prefix("room="))?;
-    let exits = extract_exits(rest);
-    Some((room, exits))
-}
+    #[test]
+    fn reads_the_rfc_look_reply() {
+        let line = r#"OK { "room": { "id": "loc.bakery", "name": "Village Bakery", "description": "Warm.", "exits": {"south": "loc.square"} }, "players": ["alice"], "items": ["item.herbs"], "npcs": [] }"#;
+        assert_eq!(
+            parse_look(line),
+            Some(("bakery".to_string(), vec!["south".to_string()]))
+        );
+        assert_eq!(parse_look(r#"OK {"room":["alice"],"server":2}"#), None);
+        assert_eq!(parse_look("OK connected"), None);
+    }
 
-fn room_from_move(msg: &str) -> Option<(&str, Vec<String>)> {
-    let rest = msg.strip_prefix("S: OK room=loc.")?;
-    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    let room = &rest[..end];
-    let exits = extract_exits(&rest[end..]);
-    Some((room, exits))
+    #[test]
+    fn reads_room_changes() {
+        assert_eq!(entered_room("OK room=loc.City"), Some("City"));
+        assert_eq!(entered_room("EVT ROOM MOVED loc.Start_oasis"), Some("Start_oasis"));
+        assert_eq!(entered_room("OK"), None);
+    }
+
+    #[test]
+    fn reads_session_fields() {
+        let line = "EVT SESSION skin=default name=alice room=City pos=1,2";
+        assert_eq!(session_field(line, "name"), Some("alice"));
+        assert_eq!(session_field(line, "pos"), Some("1,2"));
+        assert_eq!(session_field(line, "nope"), None);
+    }
 }

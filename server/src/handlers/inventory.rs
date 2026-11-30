@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
+use crate::errors;
 use crate::state::ServerState;
 use domain::CombatState;
 use crate::world::WorldData;
@@ -14,7 +15,7 @@ use crate::handlers::quest_core::quest_item_collected;
 
 pub(crate) fn handle_inventory(addr: SocketAddr, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     // RFC 42TAP: OK ["item.herbs", "item.bread"] (one entry per unit held)
     let mut ids: Vec<String> = Vec::new();
@@ -25,7 +26,7 @@ pub(crate) fn handle_inventory(addr: SocketAddr, state: &ServerState, world: &Wo
     }
     ids.sort();
     format!(
-        "S: OK {}\n{}{}{}",
+        "OK {}\n{}{}{}",
         json!(ids),
         get_inv_data_event(player, world),
         get_equip_data_event(player, world),
@@ -35,49 +36,36 @@ pub(crate) fn handle_inventory(addr: SocketAddr, state: &ServerState, world: &Wo
 
 pub(crate) fn handle_info(addr: SocketAddr, cible: String, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let Some(item) = world.find_item(&cible) else {
-        return "S: ERR Unknown item.\n".to_string();
+        return errors::ITEM_NOT_IN_INVENTORY.to_string();
     };
-    if player.inventory.contains(&item.id) {
-        let mut stats = String::new();
-        if let Some(dmg) = item.damage {
-            stats.push_str(&format!("\n Damage: +{}", dmg));
-        }
-        if let Some(def) = item.defense {
-            stats.push_str(&format!("\n Armor: +{}", def));
-        }
-        format!(
-            "S: OK --- {} ---\n {}{}\n",
-            item.name, item.description, stats
-        )
-    } else {
-        "S: ERR You don't have this item.\n".to_string()
+    if !player.inventory.contains(&item.id) {
+        return errors::ITEM_NOT_IN_INVENTORY.to_string();
     }
+    let reply = json!({
+        "id": item.id.as_str(),
+        "name": item.name,
+        "description": item.description,
+        "damage": item.damage,
+        "defense": item.defense,
+    });
+    format!("OK {}\n", reply)
 }
 
 pub(crate) fn handle_equipment(addr: SocketAddr, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
-    let none_value = || "None".to_string();
-    let chest = player
-        .equipement
-        .chestplate
-        .as_ref()
-        .map(|a| a.name.clone())
-        .unwrap_or_else(none_value);
-    let weapon = player
-        .equipement
-        .weapon
-        .as_ref()
-        .map(|w| w.name.clone())
-        .unwrap_or_else(none_value);
+    let reply = json!({
+        "chest": player.equipement.chestplate.as_ref().map(|a| a.name.as_str()),
+        "weapon": player.equipement.weapon.as_ref().map(|w| w.name.as_str()),
+        "medaillon": player.equipped_medaillon_id.as_ref().map(|id| id.as_str()),
+    });
     format!(
-        "S: OK --- EQUIPMENT ---\n  Chest: {}\n  Weapon: {}\n{}{}",
-        chest,
-        weapon,
+        "OK {}\n{}{}",
+        reply,
         get_equip_data_event(player, world),
         get_char_stats_event_with_world(player, world)
     )
@@ -91,24 +79,19 @@ pub(crate) fn handle_take(
     tx: &Sender<GlobalEvent>,
 ) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let current_room_id = player.current_room.clone();
     let Some(item) = world.find_item(&cible) else {
-        return "S: ERR Unknown item.\n".to_string();
+        return errors::ITEM_NOT_FOUND.to_string();
     };
     let Some(items_in_room) = state.room_items.get_mut(&current_room_id) else {
-        return "S: ERR room_error\n".to_string();
+        return errors::INTERNAL_ERROR.to_string();
     };
     // Among identical items, take the closest one this player can still collect.
-    let mut item_is_here = false;
     let mut closest: Option<(usize, f32)> = None;
     for (index, ri) in items_in_room.iter().enumerate() {
-        if ri.item_id != item.id {
-            continue;
-        }
-        item_is_here = true;
-        if quest_item_collected(player, ri, world) {
+        if ri.item_id != item.id || quest_item_collected(player, ri, world) {
             continue;
         }
         let distance = (ri.pos_x - player.pos_x).powi(2) + (ri.pos_y - player.pos_y).powi(2);
@@ -117,11 +100,7 @@ pub(crate) fn handle_take(
         }
     }
     let Some((index, _)) = closest else {
-        return if item_is_here {
-            "S: ERR You have already taken this quest item.\n".to_string()
-        } else {
-            "S: ERR This item is not here.\n".to_string()
-        };
+        return errors::ITEM_NOT_FOUND.to_string();
     };
     let uid = items_in_room[index].uid;
     let is_quest_item = item.r#type == crate::world::ItemType::Quest;
@@ -133,7 +112,7 @@ pub(crate) fn handle_take(
 
     player.inventory.add(item.id.clone(), item.bucket());
     log_event("TAKE", &player.username, json!({"item_id": item.id}));
-    let mut quest_msg = String::new();
+    let mut quest_events = String::new();
     for q in &world.world.quests {
         if let crate::world::QuestObjective::FetchItem { item: target_id } =
             &q.objective {
@@ -141,14 +120,13 @@ pub(crate) fn handle_take(
                 player.completed_quests.push(q.id.clone());
                 if let Some(xp) = q.reward_exp {
                     player.add_xp_with_world(xp, world);
-                    quest_msg =
-                        format!(" [QUEST COMPLETE] {}! (+{} EXP)", q.name, xp);
                 }
+                quest_events.push_str(&format!("EVT QUEST_UPDATE {} completed 0\n", q.id));
             }
         }
     }
     // A quest item only disappears for its collector: others can still take their copy.
-    let despawn = format!("S: EVT ROOM ITEM_DESPAWN {} {}\n", item.id, uid);
+    let despawn = format!("EVT ROOM ITEM_DESPAWN {} {}\n", item.id, uid);
     let own_despawn = if is_quest_item {
         despawn
     } else {
@@ -156,9 +134,9 @@ pub(crate) fn handle_take(
         String::new()
     };
     format!(
-        "S: OK taken={}{}\n{}{}{}",
+        "OK taken={}\n{}{}{}{}",
         item.id,
-        quest_msg,
+        quest_events,
         own_despawn,
         get_inv_data_event(player, world),
         player_stats_event(player)
@@ -173,14 +151,14 @@ pub(crate) fn handle_drop(
     tx: &Sender<GlobalEvent>,
 ) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let Some(item) = world.find_item(&cible) else {
-        return "S: ERR Unknown item.\n".to_string();
+        return errors::ITEM_NOT_IN_INVENTORY.to_string();
     };
     if player.inventory.contains(&item.id) {
         if item.r#type == crate::world::ItemType::Quest {
-            "S: ERR You cannot get rid of a quest item!\n".to_string()
+            errors::QUEST_ITEM_LOCKED.to_string()
         } else {
             let drop_x = player.pos_x;
             let drop_y = player.pos_y;
@@ -208,7 +186,7 @@ pub(crate) fn handle_drop(
                 tx,
                 Some(addr),
                 format!(
-                    "S: EVT ROOM CHAT {} [{}] has dropped {}\n",
+                    "EVT ROOM CHAT {} [{}] has dropped {}\n",
                     player.username,
                     player.username,
                     item.name
@@ -220,19 +198,19 @@ pub(crate) fn handle_drop(
                 tx,
                 None,
                 format!(
-                    "S: EVT ROOM ITEM_SPAWN {} {} {} {} {} {}\n",
+                    "EVT ROOM ITEM_SPAWN {} {} {} {} {} {}\n",
                     item_id, item_name, sprite, drop_x as i32, drop_y as i32, uid
                 ),
                 current_room_id,
             );
             format!(
-                "S: OK dropped={}\n{}",
+                "OK dropped={}\n{}",
                 item_id,
                 get_inv_data_event(player, world)
             )
         }
     } else {
-        format!("S: ERR You don't have the item \"{}\".\n", item.name)
+        errors::ITEM_NOT_IN_INVENTORY.to_string()
     }
 }
 
@@ -244,7 +222,7 @@ pub(crate) fn handle_use(
     tx: &Sender<GlobalEvent>,
 ) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let item_def = world.world.items.iter().find(|i| {
         i.id.as_str() == item_id
@@ -255,17 +233,17 @@ pub(crate) fn handle_use(
     });
     let item_def = match item_def {
         Some(i) => i.clone(),
-        None => return "S: ERR item_unknown\n".to_string(),
+        None => return errors::ITEM_NOT_IN_INVENTORY.to_string(),
     };
     if !item_def.consumable {
-        return "S: ERR item_not_consumable\n".to_string();
+        return errors::ITEM_NOT_CONSUMABLE.to_string();
     }
     if !player.inventory.contains(&item_def.id) {
-        return "S: ERR item_not_in_inventory\n".to_string();
+        return errors::ITEM_NOT_IN_INVENTORY.to_string();
     }
     // Keep the item: healing at full HP would waste it.
     if player.hp >= player.max_hp {
-        return "S: ERR Your HP is already full!\n".to_string();
+        return errors::HP_FULL.to_string();
     }
     player.inventory.remove_one(&item_def.id);
     let heal_pct = item_def.heal_percent.unwrap_or(50) as i32;
@@ -281,7 +259,7 @@ pub(crate) fn handle_use(
         addr,
     );
     format!(
-        "S: OK Used {}. Restored {} HP. (HP: {}/{})\n",
+        "OK Used {}. Restored {} HP. (HP: {}/{})\n",
         item_def.name, actual_heal, player.hp, player.max_hp
     )
 }
@@ -293,10 +271,10 @@ pub(crate) fn handle_statup(
     _world: &WorldData,
 ) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     if player.stat_points <= 0 {
-        return "S: ERR no_stat_points\n".to_string();
+        return errors::NO_STAT_POINTS.to_string();
     }
     match stat.as_str() {
         "damage" => player.stats.damage += 1,
@@ -307,13 +285,13 @@ pub(crate) fn handle_statup(
             player.max_hp += 5;
             player.hp = (player.hp + 5).min(player.max_hp);
         }
-        _ => return "S: ERR unknown_stat\n".to_string(),
+        _ => return errors::UNKNOWN_STAT.to_string(),
     }
     player.stat_points -= 1;
     let char_stats = get_char_stats_event_with_world(player, _world);
     let stats_evt = player_stats_event(player);
     format!(
-        "S: OK Stat '{}' increased! ({} points left)\n{}{}",
+        "OK Stat '{}' increased! ({} points left)\n{}{}",
         stat, player.stat_points, stats_evt, char_stats
     )
 }
@@ -326,11 +304,11 @@ pub(crate) fn handle_statreset(
     world: &WorldData,
 ) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     // Changing max HP mid-fight would be an exploit.
     if matches!(player.combat, CombatState::InCombat { .. }) {
-        return "S: ERR cannot_reset_in_combat\n".to_string();
+        return errors::IN_COMBAT.to_string();
     }
     let hp_points = (player.max_hp - player.base_max_hp).max(0) / 5;
     let refunded = player.stats.damage
@@ -339,7 +317,7 @@ pub(crate) fn handle_statreset(
         + player.stats.special_defense
         + hp_points;
     if refunded <= 0 {
-        return "S: ERR nothing_to_reset\n".to_string();
+        return errors::NOTHING_TO_RESET.to_string();
     }
     player.stats.damage = 0;
     player.stats.special_damage = 0;
@@ -351,7 +329,7 @@ pub(crate) fn handle_statreset(
     let char_stats = get_char_stats_event_with_world(player, world);
     let stats_evt = player_stats_event(player);
     format!(
-        "S: OK Stats reset! {} points refunded ({} points available)\n{}{}",
+        "OK Stats reset! {} points refunded ({} points available)\n{}{}",
         refunded, player.stat_points, stats_evt, char_stats
     )
 }

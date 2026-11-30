@@ -5,13 +5,14 @@ use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
 use domain::quest::QuestStage;
-use domain::{CombatState, ItemId};
+use domain::ItemId;
 
+use crate::errors;
 use crate::state::ServerState;
 use crate::world::WorldData;
 use crate::events::{to_player, GlobalEvent};
 use crate::handlers::board::handle_board_quests;
-use crate::handlers::combat::{handle_attack, start_combat};
+use crate::handlers::combat::start_combat;
 use crate::handlers::player_events::{get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event};
 use crate::handlers::quest_core::{advance_quest_stage, complete_staged_quest, start_quest};
 use crate::handlers::quest_talk::resolve_talk_quests;
@@ -116,7 +117,7 @@ pub(crate) fn handle_talk(
     let npc_trouve: Option<crate::world::Npc>;
     {
         let Some(player) = state.players.get(&addr) else {
-            return "S: ERR utilize_connect_first\n".to_string();
+            return errors::NOT_CONNECTED.to_string();
         };
         current_room_id = player.current_room.clone();
         npc_trouve = state.room_npcs.get(&current_room_id).and_then(|ids| {
@@ -134,11 +135,11 @@ pub(crate) fn handle_talk(
     }
 
     let Some(npc) = npc_trouve else {
-        return "S: ERR There is nobody by that name here.\n".to_string();
+        return errors::NPC_NOT_FOUND.to_string();
     };
 
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
 
     // ── 2. Quest resolution (legacy: DeliverItem / TalkToNpc) ──────────
@@ -151,22 +152,25 @@ pub(crate) fn handle_talk(
         };
         to_player(
             tx,
-            format!("S: EVT DIALOGUE {} {}\n", npc.name.replace(' ', "_"), lines.join("|")),
+            format!("EVT DIALOGUE {} {}\n", npc.name.replace(' ', "_"), lines.join("|")),
             addr,
         );
-        return format!("S: OK npc={}\n", npc.name);
+        return format!(
+            "OK {}\n",
+            json!({ "npc": npc.id.as_str(), "dialogue": lines.join(" ") })
+        );
     }
 
     let Some((quest_msgs, completed_now)) = resolve_talk_quests(addr, &npc, state, world, tx)
     else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
 
     // ── 3. Pick the right dialogue (conditional or default) ─────────────
     //    The text is chosen BEFORE this NPC starts its quests, so the "not started"
     //    block (stage 0) is what the player sees on a first meeting.
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let npc_key = npc.name.replace(' ', "_");
 
@@ -180,11 +184,11 @@ pub(crate) fn handle_talk(
         if qd.choices.is_empty() {
             to_player(
                 tx,
-                format!("S: EVT DIALOGUE {} {}\n", npc_key, pages),
+                format!("EVT DIALOGUE {} {}\n", npc_key, pages),
                 addr,
             );
         } else {
-            // Choice dialogue: `S: EVT DIALOGUE_CHOICE <npc_key> <pages>||CHOICES||<text>:<answer>|...`
+            // Choice dialogue: `EVT DIALOGUE_CHOICE <npc_key> <pages>||CHOICES||<text>:<answer>|...`
             let choices_str = qd
                 .choices
                 .iter()
@@ -194,7 +198,7 @@ pub(crate) fn handle_talk(
             to_player(
                 tx,
                 format!(
-                    "S: EVT DIALOGUE_CHOICE {} {}||CHOICES||{}\n",
+                    "EVT DIALOGUE_CHOICE {} {}||CHOICES||{}\n",
                     npc_key, pages, choices_str
                 ),
                 addr,
@@ -205,14 +209,14 @@ pub(crate) fn handle_talk(
         dialogue_text = quest_msgs.join(" ");
         to_player(
             tx,
-            format!("S: EVT DIALOGUE {} {}\n", npc_key, quest_msgs.join("|")),
+            format!("EVT DIALOGUE {} {}\n", npc_key, quest_msgs.join("|")),
             addr,
         );
     } else {
         dialogue_text = npc.dialogue.join(" ");
         to_player(
             tx,
-            format!("S: EVT DIALOGUE {} {}\n", npc_key, npc.dialogue.join("|")),
+            format!("EVT DIALOGUE {} {}\n", npc_key, npc.dialogue.join("|")),
             addr,
         );
     }
@@ -220,7 +224,7 @@ pub(crate) fn handle_talk(
     // ── 4. Start the quests this NPC gives (if not started / not completed) ──
     {
         let Some(player) = state.players.get_mut(&addr) else {
-            return "S: ERR utilize_connect_first\n".to_string();
+            return errors::NOT_CONNECTED.to_string();
         };
         for q in &world.world.quests {
             if q.giver_id.as_ref() == Some(&npc.id)
@@ -237,7 +241,7 @@ pub(crate) fn handle_talk(
             to_player(
                 tx,
                 format!(
-                    "S: EVT PLAYER_STATS {} {} {} {} {}\n{}{}{}",
+                    "EVT PLAYER_STATS {} {} {} {} {}\n{}{}{}",
                     player.hp,
                     player.max_hp,
                     player.xp_bar.current,
@@ -267,7 +271,7 @@ pub(crate) fn handle_talk(
     }
 
     format!(
-        "S: OK {}\n",
+        "OK {}\n",
         json!({ "npc": npc.id.as_str(), "dialogue": dialogue_text })
     )
 }
@@ -282,7 +286,7 @@ pub(crate) fn handle_answer(
     tx: &Sender<GlobalEvent>,
 ) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
 
     // Find the quest expecting an answer at this stage
@@ -323,7 +327,7 @@ pub(crate) fn handle_answer(
     });
 
     match matching_quest {
-        None => "S: ERR no_pending_dialogue_answer\n".to_string(),
+        None => errors::NO_PENDING_ANSWER.to_string(),
         Some((quest_id, is_last, expected, wrong_answer_cfg)) => {
             if !ci_eq(&answer, &expected) {
                 // Wrong answer: apply on_wrong_answer behaviour if defined.
@@ -334,11 +338,11 @@ pub(crate) fn handle_answer(
                         if let Some(player) = state.players.get_mut(&addr) {
                             player.quest_progress.retain(|p| p.quest_id != quest_id);
                         } else {
-                            return "S: ERR utilize_connect_first\n".to_string();
+                            return errors::NOT_CONNECTED.to_string();
                         }
                         to_player(
                             tx,
-                            format!("S: EVT QUEST_RESET {}\n", quest_id),
+                            format!("EVT QUEST_RESET {}\n", quest_id),
                             addr,
                         );
                     }
@@ -346,18 +350,18 @@ pub(crate) fn handle_answer(
                         let pages = cfg.dialogue.join("|");
                         to_player(
                             tx,
-                            format!("S: EVT DIALOGUE {} {}\n", npc_id, pages),
+                            format!("EVT DIALOGUE {} {}\n", npc_id, pages),
                             addr,
                         );
                     }
                 }
-                out.push_str("S: OK wrong_answer\n");
+                out.push_str("OK wrong_answer\n");
                 return out;
             }
 
             // Correct answer
             let Some(player) = state.players.get_mut(&addr) else {
-                return "S: ERR utilize_connect_first\n".to_string();
+                return errors::NOT_CONNECTED.to_string();
             };
             if is_last {
                 let Some(q) = world
@@ -367,13 +371,13 @@ pub(crate) fn handle_answer(
                     .find(|q| q.id == quest_id)
                     .cloned()
                 else {
-                    return "S: ERR unknown_quest\n".to_string();
+                    return errors::INTERNAL_ERROR.to_string();
                 };
                 let reward_msg = complete_staged_quest(addr, &q, player, world, tx);
-                format!("S: OK correct_answer {}\n", reward_msg)
+                format!("OK correct_answer {}\n", reward_msg)
             } else {
                 advance_quest_stage(addr, &quest_id, player, tx);
-                "S: OK correct_answer\n".to_string()
+                "OK correct_answer\n".to_string()
             }
         }
     }
@@ -405,17 +409,9 @@ pub(crate) fn handle_interact(
 
     if role == "enemy" {
         if let Some(npc) = found_npc {
-            let in_combat = state.players.get(&addr).is_some_and(|p| match &p.combat {
-                CombatState::InCombat { target } => target == &npc.id,
-                _ => false,
-            });
-            if in_combat {
-                handle_attack(addr, cible, state, world, tx)
-            } else {
-                start_combat(addr, &npc, state)
-            }
+            start_combat(addr, &npc, state)
         } else {
-            "S: ERR There is nobody by that name here.\n".to_string()
+            errors::NPC_NOT_FOUND.to_string()
         }
     } else if !role.is_empty() {
         // Check if this NPC is a board ("Panneau") → return board quest list.
@@ -428,6 +424,6 @@ pub(crate) fn handle_interact(
             handle_talk(addr, cible, state, world, tx)
         }
     } else {
-        "S: ERR There is nothing to interact with here.\n".to_string()
+        errors::NPC_NOT_FOUND.to_string()
     }
 }

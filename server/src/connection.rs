@@ -6,20 +6,96 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::tcp::OwnedReadHalf;
+use socket2::{SockRef, TcpKeepalive};
+use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{Receiver, Sender};
 use tokio::sync::{mpsc, Mutex};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 use crate::commands::GameCommand;
-use crate::events::{to_all, to_room, GlobalEvent};
-use crate::handlers::{process_command, process_connect, save_player_to_db};
-use crate::logging::log_event;
+use crate::events::{player_count_event, to_all, to_room, GlobalEvent};
+use crate::handlers::{process_command, process_connect, remove_group_member, save_player_to_db};
+use crate::input::{read_input, Input, Rejection};
+use crate::logging::{log_event, redact_command};
 use crate::state::ServerState;
 use crate::world::WorldData;
 use crate::DbPool;
+
+/// Lines received from one client and not handled yet.
+const INPUT_QUEUE: usize = 64;
+
+/// A client that does not read what we send for this long is considered gone.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A machine that vanished (unplugged, asleep) is detected after about
+/// `KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_RETRIES` = 30 seconds.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(15);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+const KEEPALIVE_RETRIES: u32 = 3;
+
+/// Why a connection ends: the `reason` logged with `DISCONNECT`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Disconnect {
+    /// The client sent `QUIT`.
+    Quit,
+    /// The client closed the connection or cannot be reached any more.
+    ConnectionLost,
+    /// Nothing can be written to the client.
+    SendFailed,
+    /// The server is stopping.
+    ServerClosed,
+}
+
+impl Disconnect {
+    fn reason(self) -> &'static str {
+        match self {
+            Disconnect::Quit => "QUIT",
+            Disconnect::ConnectionLost => "connection_lost",
+            Disconnect::SendFailed => "send_failed",
+            Disconnect::ServerClosed => "server_closed",
+        }
+    }
+
+    /// End of the global chat line ("alice left the world.").
+    fn chat_suffix(self) -> &'static str {
+        match self {
+            Disconnect::Quit => "left the world.",
+            _ => "lost connection.",
+        }
+    }
+}
+
+/// Asks the system to notice a peer that disappeared without closing its connection.
+/// Best effort: the connection still works if an option is not supported.
+fn detect_dead_peer(socket: &TcpStream) {
+    let socket = SockRef::from(socket);
+    let keepalive = TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_RETRIES);
+    if let Err(e) = socket.set_tcp_keepalive(&keepalive) {
+        eprintln!("[NETWORK] TCP keepalive not set: {}", e);
+    }
+    // Keepalive does not run while data waits to be acknowledged: this covers that case.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = socket.set_tcp_user_timeout(Some(
+        KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_RETRIES,
+    )) {
+        eprintln!("[NETWORK] TCP user timeout not set: {}", e);
+    }
+}
+
+/// Writes to the client, giving up if it stopped reading.
+async fn send(writer: &mut OwnedWriteHalf, message: &str) -> Result<(), Disconnect> {
+    match timeout(WRITE_TIMEOUT, writer.write_all(message.as_bytes())).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(Disconnect::SendFailed),
+    }
+}
 
 /// Logs `ABUSE_PATTERN` when one IP opens 5+ connections within 10 seconds.
 pub fn note_connection(
@@ -49,26 +125,18 @@ pub fn note_connection(
 }
 
 /// Reads lines in a background task so that `select!` below never cancels a half-read line.
-fn spawn_line_reader(reader: OwnedReadHalf) -> mpsc::UnboundedReceiver<String> {
-    let (line_tx, line_rx) = mpsc::unbounded_channel::<String>();
+/// The queue is bounded: a client that floods us waits instead of filling our memory.
+fn spawn_line_reader(reader: OwnedReadHalf) -> (mpsc::Receiver<Input>, JoinHandle<()>) {
+    let (input_tx, input_rx) = mpsc::channel::<Input>(INPUT_QUEUE);
     let mut reader = BufReader::new(reader);
-    tokio::spawn(async move {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line).await {
-                Ok(0) => break,
-                Ok(_) => {
-                    let trimmed = line.trim_end_matches(['\r', '\n']).to_string();
-                    if line_tx.send(trimmed).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
+    let task = tokio::spawn(async move {
+        while let Ok(Some(input)) = read_input(&mut reader).await {
+            if input_tx.send(input).await.is_err() {
+                break;
             }
         }
     });
-    line_rx
+    (input_rx, task)
 }
 
 /// Logs `ABUSE_PATTERN` when a client sends 25+ commands within 2 seconds (at most every 5 s).
@@ -102,35 +170,42 @@ fn note_command(
     }
 }
 
-/// Removes the player, saves it and tells the others. `chat_suffix` ends the global chat line.
+/// Removes the player (from the world and from its group), saves it and tells the others.
+/// Does nothing if the connection never got past `CONNECT`.
 async fn disconnect(
     addr: SocketAddr,
-    reason: &str,
-    chat_suffix: &str,
+    cause: Disconnect,
     state: &Mutex<ServerState>,
     pool: &DbPool,
     tx: &Sender<GlobalEvent>,
 ) {
-    let removed_player = {
+    let (removed_player, player_count) = {
         let mut guard = state.lock().await;
-        guard.remove_player(addr)
+        let removed = guard.remove_player(addr);
+        if let Some(player) = &removed {
+            if let Some(gid) = &player.group {
+                remove_group_member(gid, &player.username, &mut guard, tx);
+            }
+        }
+        (removed, guard.players.len())
     };
     let Some(player) = removed_player else {
         return;
     };
     save_player_to_db(pool, &player).await;
-    log_event("DISCONNECT", &player.username, json!({"reason": reason}));
+    log_event("DISCONNECT", &player.username, json!({"reason": cause.reason()}));
     to_room(
         tx,
         Some(addr),
-        format!("S: EVT ROOM PRESENCE LEAVE {}\n", player.username),
+        format!("EVT ROOM PRESENCE LEAVE {}\n", player.username),
         player.current_room.clone(),
     );
     to_all(
         tx,
         Some(addr),
-        format!("S: EVT GLOBAL CHAT Server {} {}\n", player.username, chat_suffix),
+        format!("EVT GLOBAL CHAT Server {} {}\n", player.username, cause.chat_suffix()),
     );
+    to_all(tx, Some(addr), player_count_event(player_count));
 }
 
 /// Does this connection have to receive a broadcast event?
@@ -159,6 +234,28 @@ async fn wants_event(event: &GlobalEvent, addr: SocketAddr, state: &Mutex<Server
     true
 }
 
+/// Logs a refused line and returns the error to send. Its content is never logged: it may
+/// hold a password, and escape sequences would reach whoever reads the log.
+fn refuse_line(
+    rejection: Rejection,
+    bytes: usize,
+    player_name: Option<&str>,
+    addr: SocketAddr,
+) -> String {
+    let error = rejection.error().to_string();
+    log_event(
+        "INVALID_INPUT",
+        player_name.unwrap_or("anonymous"),
+        json!({
+            "addr": addr.to_string(),
+            "reason": rejection.reason(),
+            "bytes": bytes,
+            "response": error,
+        }),
+    );
+    error
+}
+
 /// Parses and runs one command line. Returns the reply and whether the client quits.
 async fn run_line(
     line: &str,
@@ -170,12 +267,14 @@ async fn run_line(
     pool: &DbPool,
 ) -> (String, bool) {
     let command = GameCommand::parse(line);
+    // Never log the line itself: CONNECT carries a password.
+    let logged_line = redact_command(line);
     match player_name {
-        Some(name) => log_event("COMMAND", name, json!({"raw": line})),
+        Some(name) => log_event("COMMAND", name, json!({"raw": logged_line})),
         None => log_event(
             "COMMAND",
             "anonymous",
-            json!({"addr": addr.to_string(), "raw": line}),
+            json!({"addr": addr.to_string(), "raw": logged_line}),
         ),
     }
     let (response, should_quit) = match command {
@@ -192,7 +291,7 @@ async fn run_line(
     log_event(
         "RESPONSE",
         player_name.unwrap_or("anonymous"),
-        json!({"raw": line, "response": response}),
+        json!({"raw": logged_line, "response": response}),
     );
     (response, should_quit)
 }
@@ -204,23 +303,44 @@ pub async fn handle_client(
     world: Arc<WorldData>,
     tx: Arc<Sender<GlobalEvent>>,
     pool: DbPool,
-    mut rx: Receiver<GlobalEvent>,
+    rx: Receiver<GlobalEvent>,
 ) {
     // Send small messages right away instead of letting TCP group them.
     let _ = socket.set_nodelay(true);
-    let (reader, mut writer) = socket.into_split();
-    let mut line_rx = spawn_line_reader(reader);
+    detect_dead_peer(&socket);
+    let (reader, writer) = socket.into_split();
+    let (input_rx, reader_task) = spawn_line_reader(reader);
+
+    // Whatever ends the session, the player is always removed: no ghost stays in the world.
+    let cause = run_session(addr, &state, &world, &tx, &pool, writer, input_rx, rx).await;
+    disconnect(addr, cause, &state, &pool, &tx).await;
+    reader_task.abort();
+}
+
+/// Serves one client until its connection ends, and returns why it ended.
+#[allow(clippy::too_many_arguments)]
+async fn run_session(
+    addr: SocketAddr,
+    state: &Arc<Mutex<ServerState>>,
+    world: &WorldData,
+    tx: &Sender<GlobalEvent>,
+    pool: &DbPool,
+    mut writer: OwnedWriteHalf,
+    mut input_rx: mpsc::Receiver<Input>,
+    mut rx: Receiver<GlobalEvent>,
+) -> Disconnect {
     let mut recent_commands: VecDeque<Instant> = VecDeque::new();
     let mut last_flood_log: Option<Instant> = None;
 
-    let _ = writer.write_all(b"S: OK hello proto=1\n").await;
+    if let Err(cause) = send(&mut writer, "OK hello proto=1\n").await {
+        return cause;
+    }
 
     loop {
         tokio::select! {
-            maybe_line = line_rx.recv() => {
-                let Some(line) = maybe_line else {
-                    disconnect(addr, "connection_lost", "lost connection.", &state, &pool, &tx).await;
-                    break;
+            maybe_input = input_rx.recv() => {
+                let Some(input) = maybe_input else {
+                    return Disconnect::ConnectionLost;
                 };
 
                 let player_name = {
@@ -229,29 +349,38 @@ pub async fn handle_client(
                 };
                 note_command(&mut recent_commands, &mut last_flood_log, player_name.as_deref(), addr);
 
-                let (response, should_quit) =
-                    run_line(&line, player_name.as_deref(), addr, &state, &world, &tx, &pool).await;
+                let (response, should_quit) = match input {
+                    Input::Line(line) => {
+                        run_line(&line, player_name.as_deref(), addr, state, world, tx, pool).await
+                    }
+                    Input::Rejected(rejection, bytes) => {
+                        let error = refuse_line(rejection, bytes, player_name.as_deref(), addr);
+                        (error, false)
+                    }
+                };
 
-                if writer.write_all(response.as_bytes()).await.is_err() {
-                    break;
-                }
+                let sent = send(&mut writer, &response).await;
                 if should_quit {
-                    disconnect(addr, "QUIT", "left the world.", &state, &pool, &tx).await;
-                    break;
+                    return Disconnect::Quit;
+                }
+                if let Err(cause) = sent {
+                    return cause;
                 }
             }
             received = rx.recv() => {
                 match received {
                     Ok(event) => {
-                        if wants_event(&event, addr, &state).await {
-                            let _ = writer.write_all(event.message.as_bytes()).await;
+                        if wants_event(&event, addr, state).await {
+                            if let Err(cause) = send(&mut writer, &event.message).await {
+                                return cause;
+                            }
                         }
                     }
                     // Too far behind: skip what was lost and keep listening.
                     Err(RecvError::Lagged(missed)) => {
                         eprintln!("[NETWORK] {} missed {} broadcast events.", addr, missed);
                     }
-                    Err(RecvError::Closed) => break,
+                    Err(RecvError::Closed) => return Disconnect::ServerClosed,
                 }
             }
         }

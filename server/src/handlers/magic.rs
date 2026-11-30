@@ -2,18 +2,20 @@
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
+use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
 use domain::RoomId;
 
+use crate::errors;
 use crate::state::{ServerState, START_ROOM};
 use crate::world::WorldData;
 use crate::events::GlobalEvent;
-use crate::handlers::combat::{damage_after_defense, handle_stunned_turn, heavy_bonus_damage};
-use crate::handlers::outcome::{announce_victory, kill_player, remove_dead_monster, reward_kill};
+use crate::handlers::combat::{check_attack_target, damage_after_defense, handle_stunned_turn, heavy_bonus_damage, set_in_combat};
+use crate::handlers::outcome::{announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill};
 use crate::handlers::player_events::{player_special_attack_total, player_stats_event};
 use crate::handlers::util::ci_eq;
-use crate::handlers::wire::room_change_snapshot;
+use crate::handlers::wire::forced_move_snapshot;
 
 pub(crate) fn handle_attack_magic(
     addr: SocketAddr,
@@ -51,6 +53,10 @@ pub(crate) fn resolve_magic_attack(
     let mut max_hp_monster = 1;
     let mut on_cooldown = false;
 
+    if let Err(error) = check_attack_target(addr, &cible, state, world) {
+        return error.to_string();
+    }
+
     if let Some(player) = state.players.get(&addr) {
         if player
             .last_attack
@@ -59,7 +65,7 @@ pub(crate) fn resolve_magic_attack(
         }
     }
     if on_cooldown {
-        return "S: ERR attack_cooldown\n".to_string();
+        return errors::ATTACK_COOLDOWN.to_string();
     }
 
     if let Some(player) = state.players.get_mut(&addr) {
@@ -70,7 +76,7 @@ pub(crate) fn resolve_magic_attack(
         player_spe_dmg += attack_total;
         player_armor += player.stats.special_defense + player.equipement.total_defense();
     } else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     }
 
     if let Some(npcs_in_room) = state.room_npcs.get(&current_room_id) {
@@ -107,18 +113,15 @@ pub(crate) fn resolve_magic_attack(
         }
         if monster_dead {
             remove_dead_monster(addr, &m_id, &current_room_id, state, world);
-            let (drop_names, stat_str) =
-                reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
+            let reward = reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
             announce_victory(
                 addr,
                 &player_name,
                 &m_id,
                 &current_room_id,
-                format!("Magic deals {}", final_damage),
-                &monster_name,
+                final_damage,
                 exp_gained,
-                &drop_names,
-                stat_str,
+                reward,
                 state,
                 world,
                 tx,
@@ -139,17 +142,37 @@ pub(crate) fn resolve_magic_attack(
             if player_dead {
                 let final_stats = kill_player(addr, &player_name, &monster_name, state, tx);
                 format!(
-                    "S: EVT COMBAT END defeat\nS: OK Magic deals {}. {} retaliates and finishes you off. DEAD! You wake up at the oasis.\n{}\n{}",
-                    final_damage,
-                    monster_name,
-                    room_change_snapshot(addr, &RoomId::from(START_ROOM), state, world),
+                    "{}EVT COMBAT END defeat\n{}{}",
+                    combat_reply(
+                        0,
+                        monster_hp_left,
+                        final_damage,
+                        "defeat",
+                        json!({"target": m_id.as_str(), "damage_taken": final_monster_damage})
+                    ),
+                    forced_move_snapshot(addr, &RoomId::from(START_ROOM), state, world),
                     final_stats
                 )
             } else {
-                format!("S: EVT COMBAT HIT {} {} {} {}\nS: OK Magic deals {}. {} retaliates (-{} HP). (HP: {})\n{}", monster_hp_left, max_hp_monster, final_damage, final_monster_damage, final_damage, monster_name, final_monster_damage, player_hp, stat_str)
+                set_in_combat(addr, &m_id, state);
+                format!(
+                    "{}EVT COMBAT HIT {} {} {} {}\n{}",
+                    combat_reply(
+                        player_hp,
+                        monster_hp_left,
+                        final_damage,
+                        "combat",
+                        json!({"target": m_id.as_str(), "damage_taken": final_monster_damage})
+                    ),
+                    monster_hp_left,
+                    max_hp_monster,
+                    final_damage,
+                    final_monster_damage,
+                    stat_str
+                )
             }
         }
     } else {
-        "S: ERR You can't attack that.\n".to_string()
+        errors::NPC_NOT_FOUND.to_string()
     }
 }

@@ -1,5 +1,7 @@
 // serveur/src/commands.rs
 
+use crate::input::is_valid_position;
+
 #[derive(Debug, PartialEq)]
 pub enum GameCommand {
     Connect {
@@ -32,6 +34,9 @@ pub enum GameCommand {
     },
     GroupCreate,
     GroupInvite(String),
+    /// `GROUP JOIN <leader>`: join the group of a player who invited us.
+    GroupJoin(String),
+    /// Shortcut for `GROUP JOIN` with the last invitation received.
     GroupAccept,
     GroupLeave,
     GroupInfo,
@@ -101,12 +106,12 @@ impl GameCommand {
             "TALK" if parts.len() > 1 => GameCommand::Talk(parts[1..].join(" ")),
             "INTERACT" if parts.len() > 1 => GameCommand::Interact(parts[1..].join(" ")),
             "QUESTS" => GameCommand::Quests,
-            "QUEST" => GameCommand::Quest(parts.get(1..).unwrap_or(&[]).join(" ")),
+            "QUEST" if parts.len() > 1 => GameCommand::Quest(parts[1..].join(" ")),
 
             "WHO" => GameCommand::Who,
 
             "POS" if parts.len() > 2 => match (parts[1].parse::<f32>(), parts[2].parse::<f32>()) {
-                (Ok(x), Ok(y)) => GameCommand::Pos { x, y },
+                (Ok(x), Ok(y)) if is_valid_position(x, y) => GameCommand::Pos { x, y },
                 _ => GameCommand::Unknown,
             },
 
@@ -151,6 +156,7 @@ impl GameCommand {
                         "INVITE" if parts.len() > 2 => {
                             GameCommand::GroupInvite(parts[2].to_string())
                         }
+                        "JOIN" if parts.len() > 2 => GameCommand::GroupJoin(parts[2].to_string()),
                         "ACCEPT" => GameCommand::GroupAccept,
                         "LEAVE" => GameCommand::GroupLeave,
                         _ => GameCommand::Unknown,

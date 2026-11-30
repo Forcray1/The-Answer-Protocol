@@ -98,7 +98,7 @@ pub(crate) fn clear_stale_selection(
     mut action_btn_q: Query<&mut Style, (With<InventoryActionBtn>, Without<InventoryDropBtn>)>,
     mut drop_btn_q: Query<&mut Style, (With<InventoryDropBtn>, Without<InventoryActionBtn>)>,
 ) {
-    if !events.read().any(|ev| ev.0.starts_with("S: EVT INV_DATA ")) {
+    if !events.read().any(|ev| ev.0.starts_with("EVT INV_DATA ")) {
         return;
     }
     let Some(id) = selected_item.id.as_ref() else {

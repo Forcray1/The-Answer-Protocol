@@ -15,14 +15,13 @@ pub(crate) fn spawn_chat_bubbles(
 ) {
     for ev in events.read() {
         let parts: Vec<&str> = ev.0.split_whitespace().collect();
-        // S: EVT ROOM CHAT <user> <msg>
-        if parts.len() >= 6
-            && parts[0] == "S:"
-            && parts[1] == "EVT"
-            && parts[2] == "ROOM"
-            && parts[3] == "CHAT"
+        // EVT ROOM CHAT <user> <msg>
+        if parts.len() >= 5
+            && parts[0] == "EVT"
+            && parts[1] == "ROOM"
+            && parts[2] == "CHAT"
         {
-            let username = parts[4];
+            let username = parts[3];
             let message = parts[5..].join(" ");
             let text_len = message.chars().count() as f32;
             let bubble_width = (text_len * 14.0).max(50.0);

@@ -10,7 +10,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("[CLIENT] Connecting to the server {}...", addr);
 
     // Connexion au serveur
-    let mut stream = TcpStream::connect(&addr).await?;
+    let mut stream = match TcpStream::connect(&addr).await {
+        Ok(stream) => stream,
+        Err(e) => {
+            eprintln!("ERR 900 CONNECTION_FAILED ({})", e);
+            std::process::exit(1);
+        }
+    };
     let (reader, mut writer) = stream.split();
 
     let mut server_reader = BufReader::new(reader);
@@ -31,7 +37,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if should_print_server_line(server_line.trim()) {
                             print!("{}", server_line);
                         }
-                        if server_line.trim() == "S: OK goodbye" {
+                        if server_line.trim() == "OK bye" {
                             println!("[CLIENT] Clean program shutdown. See you soon!");
                             std::process::exit(0); // Quitte le terminal sans erreur
                         }
@@ -64,6 +70,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn should_print_server_line(line: &str) -> bool {
-    !(line.starts_with("S: EVT ROOM POS ")
-        || line.starts_with("S: EVT ROOM PRESENCE ROSTER "))
+    !(line.starts_with("EVT ROOM POS ")
+        || line.starts_with("EVT ROOM PRESENCE ROSTER "))
 }

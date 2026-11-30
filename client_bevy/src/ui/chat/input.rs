@@ -232,7 +232,7 @@ pub(crate) fn handle_inputs(
                     "HELP" => {
                         history.add(
                             console.active_channel,
-                            "Commandes: /group (create|invite <nom>|accept|leave), /who, /global <msg>, /room <msg>, /group <msg>".to_string(),
+                            "Commands: /group (create|invite <name>|join <leader>|leave), /accept, /who, /global <msg>, /room <msg>, /group <msg>".to_string(),
                             Color::rgb(0.95, 0.85, 0.40),
                         );
                     }
@@ -242,7 +242,11 @@ pub(crate) fn handle_inputs(
                             .send(format!("GROUP INVITE {}\n", parts[1..].join(" ")));
                     }
                     "ACCEPT" => {
-                        let _ = sender.0.send("GROUP ACCEPT\n".to_string());
+                        let command = match &console.last_inviter {
+                            Some(leader) => format!("GROUP JOIN {}\n", leader),
+                            None => "GROUP ACCEPT\n".to_string(),
+                        };
+                        let _ = sender.0.send(command);
                     }
                     "LEAVE" => {
                         let _ = sender.0.send("GROUP LEAVE\n".to_string());
@@ -271,7 +275,7 @@ pub(crate) fn handle_inputs(
                     }
                     "GROUP"
                         if parts.len() > 1
-                            && !["CREATE", "INVITE", "ACCEPT", "LEAVE", "INFO"]
+                            && !["CREATE", "INVITE", "JOIN", "ACCEPT", "LEAVE", "INFO"]
                                 .contains(&parts[1].to_uppercase().as_str()) =>
                     {
                         let text = parts[1..].join(" ");

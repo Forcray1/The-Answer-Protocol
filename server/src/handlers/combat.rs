@@ -2,18 +2,20 @@
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
+use serde_json::json;
 use tokio::sync::broadcast::Sender;
 use rand::Rng;
 
-use domain::{CombatState, RoomId};
+use domain::{CombatState, NpcId, RoomId};
 
+use crate::errors;
 use crate::state::{CombatInstance, CombatPhase, ServerState, START_ROOM};
 use crate::world::{Npc, WorldData};
 use crate::events::{to_room, GlobalEvent};
-use crate::handlers::outcome::{announce_victory, kill_player, remove_dead_monster, reward_kill};
+use crate::handlers::outcome::{announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill};
 use crate::handlers::player_events::{player_physical_attack_total, player_stats_event};
 use crate::handlers::util::ci_eq;
-use crate::handlers::wire::room_change_snapshot;
+use crate::handlers::wire::forced_move_snapshot;
 
 pub(crate) fn get_combat_bg_for_room(room: &RoomId) -> u32 {
     let r = room.as_str().to_lowercase();
@@ -32,7 +34,7 @@ pub(crate) fn get_combat_bg_for_room(room: &RoomId) -> u32 {
 
 pub fn handle_flee(addr: SocketAddr, state: &mut ServerState, tx: &Sender<GlobalEvent>) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
 
     let room = player.current_room.clone();
@@ -47,18 +49,18 @@ pub fn handle_flee(addr: SocketAddr, state: &mut ServerState, tx: &Sender<Global
         to_room(
             tx,
             Some(addr),
-            format!("S: EVT GLOBAL CHAT {} fled from combat and escaped.\n", username),
+            format!("EVT GLOBAL CHAT {} fled from combat and escaped.\n", username),
             room.clone(),
         );
-        return "S: EVT COMBAT END flee\nS: OK You fled from combat.\n".to_string();
+        return "OK You fled from combat.\nEVT COMBAT END flee\n".to_string();
     }
 
-    "S: EVT COMBAT END flee_failed\nS: OK Your escape attempt failed. You remain in combat.\n".to_string()
+    "OK Your escape attempt failed. You remain in combat.\nEVT COMBAT END flee_failed\n".to_string()
 }
 
 pub(crate) fn start_combat(addr: SocketAddr, npc: &Npc, state: &mut ServerState) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
 
     let room = player.current_room.clone();
@@ -79,7 +81,8 @@ pub(crate) fn start_combat(addr: SocketAddr, npc: &Npc, state: &mut ServerState)
     let combat_sprite = npc.combat_sprite();
 
     format!(
-        "S: EVT COMBAT START {} {} {} {} {} {}\n",
+        "OK combat={}\nEVT COMBAT START {} {} {} {} {} {}\n",
+        npc.id,
         npc.id,
         combat_sprite,
         current_hp,
@@ -87,6 +90,44 @@ pub(crate) fn start_combat(addr: SocketAddr, npc: &Npc, state: &mut ServerState)
         bg_index,
         npc.name.replace(" ", "_")
     )
+}
+
+/// Can `addr` attack `target`? Returns the error line of the RFC when it cannot.
+pub(crate) fn check_attack_target(
+    addr: SocketAddr,
+    target: &str,
+    state: &ServerState,
+    world: &WorldData,
+) -> Result<(), &'static str> {
+    let Some(player) = state.players.get(&addr) else {
+        return Err(errors::NOT_CONNECTED);
+    };
+    let mut npc_found = false;
+    for npc_id in state.room_npcs.get(&player.current_room).into_iter().flatten() {
+        let Some(npc) = world.npc_by_id(npc_id) else {
+            continue;
+        };
+        if ci_eq(npc.id.as_str(), target) || ci_eq(&npc.name, target) {
+            if npc.role == "enemy" {
+                return Ok(());
+            }
+            npc_found = true;
+        }
+    }
+    Err(if npc_found {
+        errors::NPC_NOT_HOSTILE
+    } else {
+        errors::NPC_NOT_FOUND
+    })
+}
+
+/// Marks the player as fighting `npc` (the fight goes on after this turn).
+pub(crate) fn set_in_combat(addr: SocketAddr, npc: &NpcId, state: &mut ServerState) {
+    if let Some(player) = state.players.get_mut(&addr) {
+        player.combat = CombatState::InCombat {
+            target: npc.clone(),
+        };
+    }
 }
 
 pub(crate) fn damage_after_defense(base_damage: i32, defense_points: i32) -> i32 {
@@ -126,15 +167,15 @@ pub(crate) fn handle_stunned_turn(
     let monster_damage = npc.damage.unwrap_or(5);
     let final_monster_damage = damage_after_defense(monster_damage, player_armor);
 
-    let (player_dead, player_hp, max_hp) = if let Some(player) = state.players.get_mut(&addr) {
+    let (player_dead, player_hp) = if let Some(player) = state.players.get_mut(&addr) {
         if player.stunned_turns > 0 {
             player.stunned_turns -= 1;
         }
         player.hp -= final_monster_damage;
         if player.hp <= 0 {
-            (true, player.hp, player.max_hp)
+            (true, player.hp)
         } else {
-            (false, player.hp, player.max_hp)
+            (false, player.hp)
         }
     } else {
         return None;
@@ -149,25 +190,40 @@ pub(crate) fn handle_stunned_turn(
     if player_dead {
         let final_stats = kill_player(addr, &player_name, &monster_name, state, tx);
         Some(format!(
-            "S: EVT COMBAT STUN {}\nS: EVT COMBAT END defeat\nS: OK {} is stunned by the last attack and can't move. {} attacks and finishes them off. DEAD! You wake up at the oasis.\n{}\n{}",
+            "{}EVT COMBAT STUN {}\nEVT COMBAT END defeat\n{}{}",
+            combat_reply(
+                0,
+                monster_hp_left,
+                0,
+                "defeat",
+                json!({
+                    "target": target_npc_id.as_str(),
+                    "stunned": true,
+                    "damage_taken": final_monster_damage,
+                })
+            ),
             player_name.replace(' ', "_"),
-            player_name,
-            monster_name,
-            room_change_snapshot(addr, &RoomId::from(START_ROOM), state, world),
+            forced_move_snapshot(addr, &RoomId::from(START_ROOM), state, world),
             final_stats
         ))
     } else {
         Some(format!(
-            "S: EVT COMBAT STUN {}\nS: EVT COMBAT STUN_HIT {} {} {}\nS: OK {} is stun by the last attack and can't move. {} attacks (-{} HP). (HP: {}/{})\n{}",
+            "{}EVT COMBAT STUN {}\nEVT COMBAT STUN_HIT {} {} {}\n{}",
+            combat_reply(
+                player_hp,
+                monster_hp_left,
+                0,
+                "combat",
+                json!({
+                    "target": target_npc_id.as_str(),
+                    "stunned": true,
+                    "damage_taken": final_monster_damage,
+                })
+            ),
             player_name.replace(' ', "_"),
             monster_hp_left,
             max_hp_monster,
             final_monster_damage,
-            player_name,
-            monster_name,
-            final_monster_damage,
-            player_hp,
-            max_hp,
             stat_str
         ))
     }
@@ -215,6 +271,10 @@ pub(crate) fn resolve_attack(
     let mut max_hp_monster = 1;
     let mut on_cooldown = false;
 
+    if let Err(error) = check_attack_target(addr, &cible, state, world) {
+        return error.to_string();
+    }
+
     if let Some(player) = state.players.get(&addr) {
         if player
             .last_attack
@@ -223,7 +283,7 @@ pub(crate) fn resolve_attack(
         }
     }
     if on_cooldown {
-        return "S: ERR attack_cooldown\n".to_string();
+        return errors::ATTACK_COOLDOWN.to_string();
     }
 
     if let Some(player) = state.players.get_mut(&addr) {
@@ -234,7 +294,7 @@ pub(crate) fn resolve_attack(
         player_damage += attack_total;
         player_armor += player.stats.defense + player.equipement.total_defense();
     } else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     }
 
     if let Some(npcs_in_room) = state.room_npcs.get(&current_room_id) {
@@ -271,18 +331,15 @@ pub(crate) fn resolve_attack(
         }
         if monster_dead {
             remove_dead_monster(addr, &m_id, &current_room_id, state, world);
-            let (drop_names, stat_str) =
-                reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
+            let reward = reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
             announce_victory(
                 addr,
                 &player_name,
                 &m_id,
                 &current_room_id,
-                format!("You dealt {} damage", final_damage),
-                &monster_name,
+                final_damage,
                 exp_gained,
-                &drop_names,
-                stat_str,
+                reward,
                 state,
                 world,
                 tx,
@@ -303,17 +360,37 @@ pub(crate) fn resolve_attack(
             if player_dead {
                 let final_stats = kill_player(addr, &player_name, &monster_name, state, tx);
                 format!(
-                    "S: EVT COMBAT END defeat\nS: OK You deal {} damage, but {} finishes you off. You are DEAD! You wake up at the oasis.\n{}\n{}",
-                    final_damage,
-                    monster_name,
-                    room_change_snapshot(addr, &RoomId::from(START_ROOM), state, world),
+                    "{}EVT COMBAT END defeat\n{}{}",
+                    combat_reply(
+                        0,
+                        monster_hp_left,
+                        final_damage,
+                        "defeat",
+                        json!({"target": m_id.as_str(), "damage_taken": final_monster_damage})
+                    ),
+                    forced_move_snapshot(addr, &RoomId::from(START_ROOM), state, world),
                     final_stats
                 )
             } else {
-                format!("S: EVT COMBAT HIT {} {} {} {}\nS: OK You attack {} ({} HP left). It retaliates (-{} HP). (Your HP: {})\n{}", monster_hp_left, max_hp_monster, final_damage, final_monster_damage, monster_name, monster_hp_left, final_monster_damage, player_hp, stat_str)
+                set_in_combat(addr, &m_id, state);
+                format!(
+                    "{}EVT COMBAT HIT {} {} {} {}\n{}",
+                    combat_reply(
+                        player_hp,
+                        monster_hp_left,
+                        final_damage,
+                        "combat",
+                        json!({"target": m_id.as_str(), "damage_taken": final_monster_damage})
+                    ),
+                    monster_hp_left,
+                    max_hp_monster,
+                    final_damage,
+                    final_monster_damage,
+                    stat_str
+                )
             }
         }
     } else {
-        "S: ERR You can't attack that.\n".to_string()
+        errors::NPC_NOT_FOUND.to_string()
     }
 }

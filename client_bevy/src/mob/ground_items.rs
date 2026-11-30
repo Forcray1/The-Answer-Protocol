@@ -19,7 +19,7 @@ pub(crate) fn handle_ground_item_events(
         existing.iter().map(|(entity, item)| (item.uid, entity)).collect();
 
     for ev in events.read() {
-        if ev.0.starts_with("S: OK room=loc.") {
+        if crate::game::entered_room(&ev.0).is_some() {
             for (_, entity) in on_ground.drain() {
                 commands.entity(entity).despawn_recursive();
             }
@@ -29,15 +29,14 @@ pub(crate) fn handle_ground_item_events(
 
         let parts: Vec<&str> = ev.0.split_whitespace().collect();
 
-        // S: EVT ROOM ITEM_SPAWN <item_id> <name> <sprite> <x> <y> <uid>
-        if parts.len() >= 10
-            && parts[0] == "S:"
-            && parts[1] == "EVT"
-            && parts[2] == "ROOM"
-            && parts[3] == "ITEM_SPAWN"
+        // EVT ROOM ITEM_SPAWN <item_id> <name> <sprite> <x> <y> <uid>
+        if parts.len() >= 9
+            && parts[0] == "EVT"
+            && parts[1] == "ROOM"
+            && parts[2] == "ITEM_SPAWN"
         {
-            let item_id = parts[4];
-            let Ok(uid) = parts[9].parse::<u64>() else {
+            let item_id = parts[3];
+            let Ok(uid) = parts[8].parse::<u64>() else {
                 continue;
             };
             // Skip if already in scene
@@ -45,9 +44,9 @@ pub(crate) fn handle_ground_item_events(
                 continue;
             }
 
-            let sprite_path = parts[6];
-            let x: f32 = parts[7].parse().unwrap_or(0.0);
-            let y: f32 = parts[8].parse().unwrap_or(0.0);
+            let sprite_path = parts[5];
+            let x: f32 = parts[6].parse().unwrap_or(0.0);
+            let y: f32 = parts[7].parse().unwrap_or(0.0);
 
             let texture: Handle<Image> = if sprite_path != "none" {
                 let normalized = if sprite_path.starts_with("UI/") {
@@ -80,21 +79,20 @@ pub(crate) fn handle_ground_item_events(
             on_ground.insert(uid, entity);
         }
 
-        // S: EVT ROOM ITEM_DESPAWN <item_id> <uid>
-        if parts.len() >= 6
-            && parts[0] == "S:"
-            && parts[1] == "EVT"
-            && parts[2] == "ROOM"
-            && parts[3] == "ITEM_DESPAWN"
+        // EVT ROOM ITEM_DESPAWN <item_id> <uid>
+        if parts.len() >= 5
+            && parts[0] == "EVT"
+            && parts[1] == "ROOM"
+            && parts[2] == "ITEM_DESPAWN"
         {
-            let Ok(uid) = parts[5].parse::<u64>() else {
+            let Ok(uid) = parts[4].parse::<u64>() else {
                 continue;
             };
             if let Some(entity) = on_ground.remove(&uid) {
                 commands.entity(entity).despawn_recursive();
             }
             // The closest item is recomputed next frame.
-            if ground_target.0.as_deref() == Some(parts[4]) {
+            if ground_target.0.as_deref() == Some(parts[3]) {
                 ground_target.0 = None;
             }
         }

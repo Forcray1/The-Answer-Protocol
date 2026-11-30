@@ -298,6 +298,7 @@ impl ServerState {
     }
 
     pub fn remove_player(&mut self, addr: SocketAddr) -> Option<Player> {
+        self.active_combats.remove(&addr);
         self.players.remove(&addr)
     }
 

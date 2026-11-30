@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use crate::game::entered_room;
 use crate::net::ServerMessageEvent;
 use crate::player::LocalPlayerName;
 use crate::ui::chat::state::{ChatChannel, ChatConsole, ChatHistory};
@@ -12,8 +13,8 @@ pub(crate) fn process_chat_events(
     for ev in events.read() {
         let line = ev.0.trim();
 
-        // GLOBAL CHAT: S: EVT GLOBAL CHAT <sender> <message>
-        if let Some(rest) = line.strip_prefix("S: EVT GLOBAL CHAT ") {
+        // GLOBAL CHAT: EVT GLOBAL CHAT <sender> <message>
+        if let Some(rest) = line.strip_prefix("EVT GLOBAL CHAT ") {
             let parts: Vec<&str> = rest.split_whitespace().collect();
             if parts.len() >= 2 {
                 let sender = parts[0];
@@ -45,14 +46,25 @@ pub(crate) fn process_chat_events(
             continue;
         }
 
-        // ROOM EVENTS: S: EVT ROOM <verb> ...
-        if line.starts_with("S: EVT ROOM ") {
+        // ROOM LOCATION CHANGE: OK room=<id> / EVT ROOM MOVED <id>
+        if let Some(room) = entered_room(line) {
+            console.room_change_time = Some(std::time::Instant::now());
+            history.add(
+                ChatChannel::Room,
+                format!("[Room] Arrived in: {}", room),
+                Color::rgb(0.40, 0.80, 0.90),
+            );
+            continue;
+        }
+
+        // ROOM EVENTS: EVT ROOM <verb> ...
+        if line.starts_with("EVT ROOM ") {
             let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 4 {
-                match parts[3] {
-                    "CHAT" if parts.len() >= 6 => {
-                        let sender = parts[4].replace('_', " ");
-                        let message = parts[5..].join(" ");
+            if parts.len() >= 3 {
+                match parts[2] {
+                    "CHAT" if parts.len() >= 5 => {
+                        let sender = parts[3].replace('_', " ");
+                        let message = parts[4..].join(" ");
                         let is_recent_self = local_name.0.as_deref() == Some(sender.as_str())
                             && console.last_sent.as_ref().is_some_and(|(c, m, t)| {
                                 *c == ChatChannel::Room
@@ -72,9 +84,9 @@ pub(crate) fn process_chat_events(
                             }
                         }
                     }
-                    "PRESENCE" if parts.len() >= 6 => {
-                        let action = parts[4];
-                        let user = parts[5];
+                    "PRESENCE" if parts.len() >= 5 => {
+                        let action = parts[3];
+                        let user = parts[4];
                         let is_me = local_name.0.as_deref() == Some(user);
                         if !is_me {
                             if action == "LEAVE" {
@@ -110,29 +122,18 @@ pub(crate) fn process_chat_events(
             continue;
         }
 
-        // ROOM LOCATION CHANGE: S: OK room=loc.<room>
-        if let Some(room) = line.strip_prefix("S: OK room=loc.") {
-            console.room_change_time = Some(std::time::Instant::now());
-            history.add(
-                ChatChannel::Room,
-                format!("[Room] Arrived in: {}", room),
-                Color::rgb(0.40, 0.80, 0.90),
-            );
-            continue;
-        }
-
-        if line.starts_with("S: OK connected") {
+        if line == "OK connected" {
             console.room_change_time = Some(std::time::Instant::now());
         }
 
-        // GROUP EVENTS: S: EVT GROUP ...
-        if line.starts_with("S: EVT GROUP ") {
+        // GROUP EVENTS: EVT GROUP ...
+        if line.starts_with("EVT GROUP ") {
             let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 4 {
-                match parts[3] {
-                    "CHAT" if parts.len() >= 6 => {
-                        let sender = parts[4];
-                        let message = parts[5..].join(" ");
+            if parts.len() >= 3 {
+                match parts[2] {
+                    "CHAT" if parts.len() >= 5 => {
+                        let sender = parts[3];
+                        let message = parts[4..].join(" ");
                         let is_recent_self = local_name.0.as_deref() == Some(sender)
                             && console.last_sent.as_ref().is_some_and(|(c, m, t)| {
                                 *c == ChatChannel::Group
@@ -151,8 +152,8 @@ pub(crate) fn process_chat_events(
                             }
                         }
                     }
-                    "JOIN" if parts.len() >= 5 => {
-                        let user = parts[4];
+                    "JOIN" if parts.len() >= 4 => {
+                        let user = parts[3];
                         history.add(
                             ChatChannel::Group,
                             format!("[Group] {} joined the group", user),
@@ -162,8 +163,8 @@ pub(crate) fn process_chat_events(
                             console.in_group = true;
                         }
                     }
-                    "LEAVE" if parts.len() >= 5 => {
-                        let user = parts[4];
+                    "LEAVE" if parts.len() >= 4 => {
+                        let user = parts[3];
                         history.add(
                             ChatChannel::Group,
                             format!("[Group] {} left the group", user),
@@ -176,19 +177,8 @@ pub(crate) fn process_chat_events(
                             }
                         }
                     }
-                    "CREATED" if parts.len() >= 5 => {
-                        let user = parts[4];
-                        history.add(
-                            ChatChannel::Group,
-                            format!("[Group] {} created the group", user),
-                            Color::rgb(0.50, 0.85, 1.0),
-                        );
-                        if local_name.0.as_deref() == Some(user) {
-                            console.in_group = true;
-                        }
-                    }
                     "DISBAND" => {
-                        let text = parts[4..].join(" ");
+                        let text = parts[3..].join(" ");
                         history.add(
                             ChatChannel::Group,
                             format!("[Group] {}", text),
@@ -204,11 +194,19 @@ pub(crate) fn process_chat_events(
                             console.active_channel = ChatChannel::Room;
                         }
                     }
-                    "INVITED" => {
-                        let text = parts[4..].join(" ");
-                        let msg = format!("[Group] {}", text);
+                    "INVITE" if parts.len() >= 4 => {
+                        let leader = parts[3].to_string();
+                        let msg = format!("[Group] {} invited you (type /accept to join)", leader);
+                        console.last_inviter = Some(leader);
                         history.add(ChatChannel::Room, msg.clone(), Color::rgb(1.0, 0.85, 0.4));
                         history.add(ChatChannel::Global, msg, Color::rgb(1.0, 0.85, 0.4));
+                    }
+                    "INVITE_SENT" if parts.len() >= 4 => {
+                        history.add(
+                            console.active_channel,
+                            format!("[Group] Invitation sent to {}", parts[3]),
+                            Color::rgb(1.0, 0.85, 0.4),
+                        );
                     }
                     _ => {}
                 }
@@ -217,120 +215,70 @@ pub(crate) fn process_chat_events(
         }
 
         // SERVER RESPONSES
-        if line == "S: OK you_joined_the_group" {
+        if line.starts_with("OK group=") {
             console.in_group = true;
-            history.add(
-                ChatChannel::Room,
-                "[Group] You joined the group!".to_string(),
-                Color::rgb(0.5, 0.85, 1.0),
-            );
-            history.add(
-                ChatChannel::Group,
-                "[Group] You joined the group!".to_string(),
-                Color::rgb(0.5, 0.85, 1.0),
-            );
-        } else if line == "S: OK group_created" {
-            console.in_group = true;
-            history.add(
-                ChatChannel::Room,
-                "[Group] Group created!".to_string(),
-                Color::rgb(0.5, 0.85, 1.0),
-            );
-            history.add(
-                ChatChannel::Group,
-                "[Group] Group created!".to_string(),
-                Color::rgb(0.5, 0.85, 1.0),
-            );
-        } else if line == "S: OK you_left_the_group" {
-            console.in_group = false;
-            if console.active_channel == ChatChannel::Group {
+            console.last_inviter = None;
+            for channel in [ChatChannel::Room, ChatChannel::Group] {
+                history.add(
+                    channel,
+                    "[Group] You are now in a group! (/invite <name>)".to_string(),
+                    Color::rgb(0.5, 0.85, 1.0),
+                );
+            }
+        } else if let Some(members) = group_members(line) {
+            console.in_group = !members.is_empty();
+            if console.in_group {
+                history.add(
+                    ChatChannel::Group,
+                    format!("[Group] Members: {}", members.join(", ")),
+                    Color::rgb(0.5, 0.85, 1.0),
+                );
+            } else if console.active_channel == ChatChannel::Group {
                 console.active_channel = ChatChannel::Room;
             }
-            history.add(
-                ChatChannel::Room,
-                "[Group] You left the group.".to_string(),
-                Color::rgb(0.7, 0.7, 0.8),
-            );
-        } else if line == "S: OK group_disbanded" {
-            console.in_group = false;
-            if console.active_channel == ChatChannel::Group {
-                console.active_channel = ChatChannel::Room;
-            }
-            history.add(
-                ChatChannel::Room,
-                "[Group] The group was disbanded.".to_string(),
-                Color::rgb(1.0, 0.6, 0.4),
-            );
-        } else if let Some(members) = line.strip_prefix("S: OK Group members: ") {
-            console.in_group = true;
-            history.add(
-                ChatChannel::Group,
-                format!("[Group] Members: {}", members),
-                Color::rgb(0.5, 0.85, 1.0),
-            );
-        } else if line == "S: OK No group" {
-            console.in_group = false;
-            if console.active_channel == ChatChannel::Group {
-                console.active_channel = ChatChannel::Room;
-            }
-        } else if let Some(target) = line.strip_prefix("S: OK you invited ") {
-            history.add(
-                console.active_channel,
-                format!("[Group] Invitation sent to {}", target),
-                Color::rgb(1.0, 0.85, 0.4),
-            );
-        } else if line == "S: ERR chat_spam_forbidden" {
-            history.add(
-                console.active_channel,
-                "[System] Slow down! Anti-spam is active (2s).".to_string(),
-                Color::rgb(1.0, 0.4, 0.4),
-            );
-        } else if line == "S: ERR you_have_no_group" {
-            console.in_group = false;
-            if console.active_channel == ChatChannel::Group {
-                console.active_channel = ChatChannel::Room;
+        } else if let Some(text) = chat_error_text(line) {
+            if line.ends_with(" NOT_IN_GROUP") {
+                console.in_group = false;
+                if console.active_channel == ChatChannel::Group {
+                    console.active_channel = ChatChannel::Room;
+                }
             }
             history.add(
                 console.active_channel,
-                "[System] You are not in a group.".to_string(),
-                Color::rgb(1.0, 0.4, 0.4),
-            );
-        } else if line == "S: ERR player_not_found" {
-            history.add(
-                console.active_channel,
-                "[System] Player not found.".to_string(),
-                Color::rgb(1.0, 0.4, 0.4),
-            );
-        } else if line == "S: ERR player_already_in_group" {
-            history.add(
-                console.active_channel,
-                "[System] That player is already in a group.".to_string(),
-                Color::rgb(1.0, 0.4, 0.4),
-            );
-        } else if line == "S: ERR cannot_invite_yourself" {
-            history.add(
-                console.active_channel,
-                "[System] You cannot invite yourself.".to_string(),
-                Color::rgb(1.0, 0.4, 0.4),
-            );
-        } else if line == "S: ERR you_already_have_a_group" {
-            history.add(
-                console.active_channel,
-                "[System] You already have a group.".to_string(),
-                Color::rgb(1.0, 0.4, 0.4),
-            );
-        } else if line == "S: ERR no_pending_invite" {
-            history.add(
-                console.active_channel,
-                "[System] No pending invitation.".to_string(),
-                Color::rgb(1.0, 0.4, 0.4),
-            );
-        } else if line == "S: ERR group_no_longer_exists" {
-            history.add(
-                console.active_channel,
-                "[System] The group no longer exists.".to_string(),
+                format!("[System] {}", text),
                 Color::rgb(1.0, 0.4, 0.4),
             );
         }
     }
+}
+
+/// Members in the reply to `GROUP`: `OK {"group":"group_1","members":["alice"]}`.
+fn group_members(line: &str) -> Option<Vec<String>> {
+    let reply: serde_json::Value = serde_json::from_str(line.strip_prefix("OK ")?).ok()?;
+    reply.get("group")?;
+    let members = reply.get("members")?.as_array()?;
+    Some(
+        members
+            .iter()
+            .filter_map(|member| member.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+/// Text shown for the chat and group errors (`ERR <code> <MESSAGE>`).
+fn chat_error_text(line: &str) -> Option<&'static str> {
+    let message = line.strip_prefix("ERR ")?.split_whitespace().nth(1)?;
+    Some(match message {
+        "CHAT_COOLDOWN" => "Slow down! Anti-spam is active (2s).",
+        "LINE_TOO_LONG" => "Your message is too long.",
+        "CONTROL_CHARACTER" => "Your message contains a forbidden character.",
+        "NOT_IN_GROUP" => "You are not in a group.",
+        "PLAYER_NOT_FOUND" => "Player not found.",
+        "PLAYER_ALREADY_IN_GROUP" => "That player is already in a group.",
+        "CANNOT_INVITE_SELF" => "You cannot invite yourself.",
+        "ALREADY_IN_GROUP" => "You already have a group.",
+        "NOT_INVITED" => "No pending invitation.",
+        "GROUP_NOT_FOUND" => "The group no longer exists.",
+        _ => return None,
+    })
 }

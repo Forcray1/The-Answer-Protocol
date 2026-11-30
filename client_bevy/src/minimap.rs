@@ -176,6 +176,12 @@ fn update_counts_from_who(
             counts.room = room;
             counts.server = server;
         }
+        // EVT STATS players=<count>
+        if let Some(count) = ev.0.strip_prefix("EVT STATS players=")
+            && let Ok(count) = count.trim().parse()
+        {
+            counts.server = count;
+        }
     }
 }
 
@@ -193,7 +199,7 @@ fn refresh_minimap_count_text(
 }
 
 fn parse_who_counts(message: &str) -> Option<(usize, usize)> {
-    let payload = message.strip_prefix("S: OK ")?;
+    let payload = message.strip_prefix("OK ")?;
     if !payload.contains("\"server\":") || !payload.contains("\"room\":[") {
         return None;
     }

@@ -15,7 +15,7 @@ use crate::handlers::util::ci_eq;
 /// Tells the client a quest ended and refreshes the gold, XP and HP its rewards changed.
 fn quest_completed_event(q: &crate::world::Quest, player: &Player) -> String {
     format!(
-        "S: EVT QUEST_UPDATE {} completed 0\nS: EVT GOLD {}\n{}",
+        "EVT QUEST_UPDATE {} completed 0\nEVT GOLD {}\n{}",
         q.id,
         player.money,
         player_stats_event(player)
@@ -57,15 +57,16 @@ fn quest_requires_item(q: &crate::world::Quest, id: &domain::ItemId) -> bool {
 }
 
 /// Counts a kill for the player's active "kill" stages, advancing or completing them.
-/// Returns the lines to send back (`S: OK [QUEST] <name> 7/9`, reward messages).
+/// Returns the `EVT QUEST_UPDATE` lines and the messages to show (`[QUEST] <name> 7/9`, rewards).
 pub(crate) fn record_kill_for_quests(
     addr: SocketAddr,
     mob_id: &domain::NpcId,
     player: &mut Player,
     world: &WorldData,
     tx: &Sender<GlobalEvent>,
-) -> String {
-    let mut out = String::new();
+) -> (String, Vec<String>) {
+    let mut events = String::new();
+    let mut notices: Vec<String> = Vec::new();
     let mut to_advance: Vec<domain::QuestId> = Vec::new();
     let mut to_complete: Vec<domain::QuestId> = Vec::new();
     for prog in &mut player.quest_progress {
@@ -87,7 +88,11 @@ pub(crate) fn record_kill_for_quests(
             continue;
         }
         prog.counter += 1;
-        out.push_str(&format!("S: OK [QUEST] {} {}/{}\n", q.name, prog.counter, count));
+        notices.push(format!("[QUEST] {} {}/{}", q.name, prog.counter, count));
+        events.push_str(&format!(
+            "EVT QUEST_UPDATE {} {} {}\n",
+            q.id, stage_num, prog.counter
+        ));
         if prog.counter >= *count {
             if q.stages.iter().all(|s| s.stage <= stage_num) {
                 to_complete.push(prog.quest_id.clone());
@@ -101,11 +106,10 @@ pub(crate) fn record_kill_for_quests(
     }
     for qid in to_complete {
         if let Some(q) = world.world.quests.iter().find(|q| q.id == qid) {
-            let msg = complete_staged_quest(addr, q, player, world, tx);
-            out.push_str(&format!("S: OK {}\n", msg));
+            notices.push(complete_staged_quest(addr, q, player, world, tx));
         }
     }
-    out
+    (events, notices)
 }
 
 pub(crate) fn reward_quest(player: &mut Player, q: &crate::world::Quest, world: &WorldData) -> String {
@@ -172,7 +176,6 @@ pub(crate) fn complete_legacy_quest(
 }
 
 /// Finds a player's progress for a given quest.
-#[allow(dead_code)]
 pub(crate) fn quest_progress_for<'a>(
     player: &'a crate::state::Player,
     quest_id: &domain::QuestId,
@@ -206,7 +209,7 @@ pub(crate) fn advance_quest_stage(
         let stage_wire = prog.stage.to_wire();
         to_player(
             tx,
-            format!("S: EVT QUEST_UPDATE {} {} 0\n", quest_id, stage_wire),
+            format!("EVT QUEST_UPDATE {} {} 0\n", quest_id, stage_wire),
             addr,
         );
     }
@@ -230,7 +233,7 @@ pub(crate) fn start_quest(
     player.quest_progress.push(prog);
     to_player(
         tx,
-        format!("S: EVT QUEST_UPDATE {} 1 0\n", quest.id),
+        format!("EVT QUEST_UPDATE {} 1 0\n", quest.id),
         addr,
     );
 }

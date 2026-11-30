@@ -86,7 +86,7 @@ pub enum StageObjective {
 // ── Player Progress ───────────────────────────────────────────────────────
 
 /// Tracks a player's progress on a quest.
-/// Persisted in DB and sent to the client via `S: EVT QUEST_UPDATE`.
+/// Persisted in DB and sent to the client via `EVT QUEST_UPDATE`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuestProgress {
     pub quest_id: QuestId,

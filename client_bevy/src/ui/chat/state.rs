@@ -42,6 +42,8 @@ pub struct ChatConsole {
     pub cursor_visible: bool,
     pub last_sent: Option<(ChatChannel, String, std::time::Instant)>,
     pub room_change_time: Option<std::time::Instant>,
+    /// Leader of the last group invitation received (for GROUP JOIN).
+    pub last_inviter: Option<String>,
 }
 
 impl Default for ChatConsole {
@@ -61,6 +63,7 @@ impl Default for ChatConsole {
             cursor_visible: true,
             last_sent: None,
             room_change_time: None,
+            last_inviter: None,
         }
     }
 }

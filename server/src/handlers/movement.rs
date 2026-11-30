@@ -1,24 +1,26 @@
 //! `LOOK`, `POS` and `MOVE`.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
-use domain::{Direction, ItemId};
+use domain::{CombatState, Direction, ItemId};
 
+use crate::errors;
 use crate::state::ServerState;
 use crate::world::WorldData;
 use crate::events::{to_room, GlobalEvent};
 use crate::handlers::quest_core::quest_item_collected;
-use crate::handlers::wire::{presence_roster_line, room_change_snapshot, room_presence_roster};
+use crate::handlers::wire::{presence_roster_line, room_snapshot, wire_room_id};
 
 pub(crate) fn handle_look(addr: SocketAddr, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let Some(loc) = world.world.locations.get(&player.current_room) else {
-        return "S: ERR room_not_found\n".to_string();
+        return errors::INTERNAL_ERROR.to_string();
     };
 
     // Items on the ground (quest items already collected by this player are hidden).
@@ -50,13 +52,16 @@ pub(crate) fn handle_look(addr: SocketAddr, state: &ServerState, world: &WorldDa
         .map(|p| p.username.as_str())
         .collect();
 
-    let mut exits: Vec<&str> = loc.exits.keys().map(|d| d.as_str()).collect();
-    exits.sort_unstable();
+    let exits: BTreeMap<&str, String> = loc
+        .exits
+        .iter()
+        .map(|(direction, room)| (direction.as_str(), wire_room_id(room)))
+        .collect();
 
     // RFC 42TAP: OK { "room": {...}, "players": [...], "items": [...], "npcs": [...] }
     let reply = json!({
         "room": {
-            "id": player.current_room.as_str(),
+            "id": wire_room_id(&player.current_room),
             "name": loc.name,
             "description": loc.description,
             "exits": exits,
@@ -65,7 +70,7 @@ pub(crate) fn handle_look(addr: SocketAddr, state: &ServerState, world: &WorldDa
         "items": items,
         "npcs": npcs,
     });
-    format!("S: OK {}\n", reply)
+    format!("OK {}\n", reply)
 }
 
 pub(crate) fn handle_pos(
@@ -83,7 +88,7 @@ pub(crate) fn handle_pos(
         to_room(
             tx,
             Some(addr),
-            format!("S: EVT ROOM POS {} {} {}\n", name, x as i64, y as i64),
+            format!("EVT ROOM POS {} {} {}\n", name, x as i64, y as i64),
             room,
         );
     }
@@ -99,30 +104,30 @@ pub(crate) fn handle_move(
 ) -> String {
     let (old_room, next_room, username, skin, px, py) = {
         let Some(player) = state.players.get_mut(&addr) else {
-            return "S: ERR utilize_connect_first\n".to_string();
+            return errors::NOT_CONNECTED.to_string();
         };
         if player
             .last_move
             .is_some_and(|last| last.elapsed() < Duration::from_millis(500)) {
-            return "S: ERR movement_cooldown_too_fast\n".to_string();
+            return errors::MOVE_COOLDOWN.to_string();
         }
         let direction = match Direction::parse(&dir) {
             Some(d) => d,
-            None => return format!("S: ERR unknown_direction {}\n", dir),
+            None => return errors::NO_EXIT.to_string(),
         };
         let next_room = match world.world.locations.get(&player.current_room) {
             Some(loc) => match loc.exits.get(&direction) {
                 Some(n) => n.clone(),
-                None => return format!("S: ERR no exit to the {}\n", dir),
+                None => return errors::NO_EXIT.to_string(),
             },
-            None => return "S: ERR room_error\n".to_string(),
+            None => return errors::INTERNAL_ERROR.to_string(),
         };
 
         if player.current_room.as_str() == "Castle"
             && direction == Direction::East
             && next_room.as_str() == "Temple1"
             && !player.inventory.contains(&ItemId::from("temple_pass")) {
-            return "S: ERR temple_pass_required\n".to_string();
+            return errors::EXIT_LOCKED.to_string();
         }
 
         let old_room = player.current_room.clone();
@@ -131,19 +136,23 @@ pub(crate) fn handle_move(
         let (px, py) = (player.pos_x, player.pos_y);
         player.current_room = next_room.clone();
         player.last_move = Some(Instant::now());
+        // Leaving the room ends the fight.
+        player.combat = CombatState::Idle;
+        player.stunned_turns = 0;
+        state.active_combats.remove(&addr);
         (old_room, next_room, username, skin, px, py)
     };
 
     to_room(
         tx,
         Some(addr),
-        format!("S: EVT ROOM PRESENCE LEAVE {}\n", username),
+        format!("EVT ROOM PRESENCE LEAVE {}\n", username),
         old_room.clone(),
     );
     to_room(
         tx,
         Some(addr),
-        format!("S: EVT ROOM PRESENCE ENTER {}\n", username),
+        format!("EVT ROOM PRESENCE ENTER {}\n", username),
         next_room.clone(),
     );
     to_room(
@@ -153,8 +162,8 @@ pub(crate) fn handle_move(
         next_room.clone(),
     );
     format!(
-        "{}{}",
-        room_change_snapshot(addr, &next_room, state, world),
-        room_presence_roster(addr, state, &next_room)
+        "OK room={}\n{}",
+        wire_room_id(&next_room),
+        room_snapshot(addr, &next_room, state, world)
     )
 }

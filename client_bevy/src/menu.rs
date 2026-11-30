@@ -1,5 +1,5 @@
 use crate::AppState;
-use crate::net::{NetworkSender, NetworkStatus, ServerMessageEvent};
+use crate::net::{MSG_UNREACHABLE, NetworkSender, NetworkStatus, ServerMessageEvent};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 
@@ -93,6 +93,17 @@ fn send_login(login_data: &LoginData, sender: &NetworkSender) {
     }
 }
 
+/// Readable text for the errors a login can answer.
+fn login_error_text(line: &str) -> String {
+    match line {
+        "ERR 201 NAME_IN_USE" => "This player is already connected.".to_string(),
+        "ERR 204 BAD_CREDENTIALS" => "Wrong password.".to_string(),
+        "ERR 205 INVALID_NAME" => "This name is not allowed (32 characters max).".to_string(),
+        MSG_UNREACHABLE => "Unable to reach the server.".to_string(),
+        other => other.to_string(),
+    }
+}
+
 fn handle_login_responses(
     mut events: EventReader<ServerMessageEvent>,
     mut next_state: ResMut<NextState<AppState>>,
@@ -100,13 +111,13 @@ fn handle_login_responses(
 ) {
     for ev in events.read() {
         let msg = &ev.0;
-        if msg.starts_with("S: OK connected") {
+        if msg == "OK connected" {
             next_state.set(AppState::InGame);
-        } else if msg.starts_with("S: ERR") {
-            login_data.error_msg = Some(msg.clone());
+        } else if msg.starts_with("ERR ") {
+            login_data.error_msg = Some(login_error_text(msg));
         } else if msg == "Network system initialized." {
             // Connected (again): drop a stale "unreachable" error.
-            if login_data.error_msg.as_deref() == Some("S: ERR Unable to reach the server.") {
+            if login_data.error_msg == Some(login_error_text(MSG_UNREACHABLE)) {
                 login_data.error_msg = None;
             }
         }

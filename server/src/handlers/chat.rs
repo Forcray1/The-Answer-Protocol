@@ -5,10 +5,12 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
-use domain::RoomId;
+use domain::{CombatState, RoomId};
 
+use crate::errors;
 use crate::state::ServerState;
 use crate::events::{to_room, to_all, GlobalEvent};
+use crate::handlers::wire::wire_room_id;
 
 pub(crate) fn handle_chat(
     addr: SocketAddr,
@@ -29,7 +31,7 @@ pub(crate) fn handle_chat(
         }
     }
     if on_cooldown {
-        return "S: ERR chat_spam_forbidden\n".to_string();
+        return errors::CHAT_COOLDOWN.to_string();
     }
     if let Some(player) = state.players.get_mut(&addr) {
         player.last_chat = Some(Instant::now());
@@ -38,7 +40,7 @@ pub(crate) fn handle_chat(
         if channel.as_str() == "GROUP" {
             group_id_opt = player.group.clone();
             if group_id_opt.is_none() {
-                return "S: ERR you_have_no_group\n".to_string();
+                return errors::NOT_IN_GROUP.to_string();
             }
         }
 
@@ -47,40 +49,40 @@ pub(crate) fn handle_chat(
                 to_all(
                     tx,
                     None,
-                    format!("S: EVT GLOBAL CHAT {} {}\n", username, message),
+                    format!("EVT GLOBAL CHAT {} {}\n", username, message),
                 );
-                "S: OK\n".to_string()
+                "OK\n".to_string()
             }
             "ROOM" => {
                 to_room(
                     tx,
                     None,
-                    format!("S: EVT ROOM CHAT {} {}\n", username, message),
+                    format!("EVT ROOM CHAT {} {}\n", username, message),
                     RoomId::from(current_room.as_str()),
                 );
-                "S: OK\n".to_string()
+                "OK\n".to_string()
             }
             "GROUP" => {
                 let _ = tx.send(GlobalEvent {
                     sender_addr: None,
-                    message: format!("S: EVT GROUP CHAT {} {}\n", username, message),
+                    message: format!("EVT GROUP CHAT {} {}\n", username, message),
                     target_room: None,
                     target_group: group_id_opt,
                     target_player: None,
                 });
-                "S: OK\n".to_string()
+                "OK\n".to_string()
             }
-            _ => "S: ERR unknown_channel\n".to_string(),
+            _ => errors::UNKNOWN_SCOPE.to_string(),
         }
     } else {
-        "S: ERR utilize_connect_first\n".to_string()
+        errors::NOT_CONNECTED.to_string()
     }
 }
 
 pub(crate) fn handle_who(addr: SocketAddr, state: &ServerState) -> String {
     let total_serveur = state.players.len();
     let Some(current_player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let players_in_room: Vec<&str> = state
         .players
@@ -90,23 +92,29 @@ pub(crate) fn handle_who(addr: SocketAddr, state: &ServerState) -> String {
         .collect();
     // RFC 42TAP: OK { "room": ["alice", "bob"], "server": 5 }
     format!(
-        "S: OK {}\n",
+        "OK {}\n",
         json!({ "room": players_in_room, "server": total_serveur })
     )
 }
 
 pub(crate) fn handle_status(addr: SocketAddr, state: &ServerState) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
-    format!(
-        "S: OK HP: {}/{} | Lv: {} | XP: {}/{} | Gold: {} | Location: {}\n",
-        player.hp,
-        player.max_hp,
-        player.level,
-        player.xp_bar.current,
-        player.xp_bar.requiered,
-        player.money,
-        player.current_room
-    )
+    let status = match player.combat {
+        CombatState::InCombat { .. } => "combat",
+        _ if player.hp * 2 <= player.max_hp => "injured",
+        _ => "healthy",
+    };
+    let reply = json!({
+        "hp": player.hp,
+        "max_hp": player.max_hp,
+        "status": status,
+        "level": player.level,
+        "xp": player.xp_bar.current,
+        "xp_next": player.xp_bar.requiered,
+        "gold": player.money,
+        "room": wire_room_id(&player.current_room),
+    });
+    format!("OK {}\n", reply)
 }

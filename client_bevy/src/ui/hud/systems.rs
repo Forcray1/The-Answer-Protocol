@@ -64,7 +64,7 @@ pub(crate) fn handle_player_stats(
     mut xp_text_q: Query<&mut Text, (With<XpText>, Without<HpText>)>,
 ) {
     for ev in events.read() {
-        if let Some(data) = ev.0.strip_prefix("S: EVT PLAYER_STATS ") {
+        if let Some(data) = ev.0.strip_prefix("EVT PLAYER_STATS ") {
             let parts: Vec<&str> = data.split_whitespace().collect();
             if parts.len() >= 5 {
                 if let (Ok(hp), Ok(max_hp), Ok(xp), Ok(max_xp), Ok(lvl)) = (

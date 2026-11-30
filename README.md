@@ -101,10 +101,11 @@ On connection the server sends a greeting, then you identify yourself:
 ```
 S: OK hello proto=1
 C: CONNECT <username> <password>
-S: OK connected skin=default name=<username> room=Start_oasis exits=north,east,south,west
+S: OK connected
+S: EVT SESSION skin=default name=<username> room=Start_oasis pos=-1000,215
 ```
 
-If the username does not exist the account is created with the given password; otherwise the password is verified (`ERR bad_credentials` on failure). `CONNECT <username>` **without a password** opens a temporary *guest* session that is never saved. Until `CONNECT` succeeds, game commands answer `ERR utilize_connect_first`.
+If the username does not exist the account is created with the given password; otherwise the password is verified (`ERR 204 BAD_CREDENTIALS` on failure). `CONNECT <username>` **without a password** opens a temporary *guest* session that is never saved. Until `CONNECT` succeeds, game commands answer `ERR 202 NOT_CONNECTED`.
 
 ### CLI client
 
@@ -133,7 +134,7 @@ A separate task ticks once per second to respawn dead NPCs, and another one save
 
 **Event routing.** A `GlobalEvent` carries a message plus an optional target: one player (`target_player`), a room (`target_room`), a group (`target_group`) or everybody. Every connection task receives every event and decides whether to write it, by checking its own player's room/group. An event is never echoed to the player in `sender_addr`.
 
-**Disconnects.** On `QUIT`, EOF or socket error the player is removed from the state first, saved to the database, and only then are the `PRESENCE LEAVE` and global chat events broadcast, so nobody can interact with a player who is already gone. A failed send to one client never stops delivery to the others.
+**Disconnects.** A session has a single exit point: whatever ends it (`QUIT`, EOF, socket error, failed or blocked send), the player is first removed from the world and from its group, then saved, and only then are the `PRESENCE LEAVE`, `STATS` and global chat events broadcast, so nobody can interact with a player who is already gone (the members of its group get `GROUP LEAVE`). A client that stops reading is dropped after 10 seconds, and a machine that vanished without closing its connection after about 30 seconds (TCP keepalive). A failed or slow send to one client never stops delivery to the others. The `DISCONNECT` log gives the cause: `QUIT`, `connection_lost`, `send_failed` or `server_closed`.
 
 **Anti-spam.** Per-player cooldowns: 500 ms between `MOVE`, 1 s between attacks, 2 s between `CHAT`. The server also logs flooding patterns (see [Server Logging](#server-logging)).
 
@@ -144,6 +145,8 @@ Cargo.toml                   workspace
 server/src/main.rs           startup: database, world, listener, tasks
 server/src/connection.rs     one client: read lines, run commands, forward events
 server/src/tasks.rs          background tasks: NPC respawn, shutdown save
+server/src/input.rs          line reading and input validation
+server/src/errors.rs         every error line
 server/src/events.rs         GlobalEvent and the to_player/to_room/to_group/to_all helpers
 server/src/logging.rs        structured JSON logging
 server/src/persistence.rs    ground items written back to world.yaml on shutdown
@@ -165,42 +168,68 @@ world.yaml                   world data
 
 ## Protocol Implementation
 
-Framing: TCP, UTF-8, one message per line terminated by `\n`. Server lines start with `S: `; replies begin with `OK` or `ERR`; asynchronous pushes begin with `EVT`.
+Framing: TCP, UTF-8, one message per line terminated by `\n`. In this README `S:` and `C:` only show who is speaking; they are never sent.
+
+Every command gets **exactly one reply line**, `OK [data]` or `ERR <code> <MESSAGE>`. The server may add `EVT` lines after it. The events our GUI needs beyond the RFC are always separate `EVT` lines, so a client that only knows the RFC can ignore them. (The one exception is `POS`, an extension sent several times per second, which has no reply.)
 
 ### Commands implemented
 
-| Command                                                                         | Notes                                                                                                                  |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `CONNECT <name> [password]`                                                     | Creates the account on first use. Without a password: temporary guest session.                                         |
-| `LOOK`                                                                          | Room name, description, items on the ground, NPCs present.                                                             |
-| `MOVE <north\|south\|east\|west>`                                               | Replies `OK room=loc.<room> exits=...`.                                                                                |
-| `TAKE <id or name>` / `DROP <id or name>`                                       | Items are matched on id or display name, case-insensitively; multi-word names work.                                    |
-| `INVENTORY`                                                                     | Replies with a readable list plus `EVT INV_DATA`, `EVT EQUIP_DATA` and `EVT CHAR_STATS`.                               |
-| `TALK <npc>`                                                                    | Dialogue; also advances quests.                                                                                        |
-| `ATTACK <enemy>`                                                                | See [Combat System](#combat-system).                                                                                  |
-| `STATUS`                                                                        | HP, level, XP, gold, location and combat status.                                                                       |
-| `QUEST [id or name]`                                                            | Without argument, returns details for the first active quest; with an id/name, returns detailed status for that quest. |
-| `QUESTS`                                                                        | Replies with an `EVT QUEST_DATA` line.                                                                                 |
-| `WHO`                                                                           | `OK { "room": [...], "server": N }`.                                                                                   |
-| `CHAT <GLOBAL\|ROOM\|GROUP> <text>`                                             | Global, room and group channels.                                                                                       |
-| `GROUP`, `GROUP CREATE`, `GROUP INVITE <player>`, `GROUP ACCEPT`, `GROUP LEAVE` | Group management.                                                                                                      |
-| `QUIT`                                                                          | `OK goodbye`, then the connection is closed.                                                                           |
+| Command                             | Reply                                                                                                                                  |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `CONNECT <name> [password]`         | `OK connected`                                                                                                                         |
+| `LOOK`                              | `OK {"room":{"id","name","description","exits":{"north":"loc.X"}},"players":[],"items":[],"npcs":[]}`                                  |
+| `MOVE <direction>`                  | `OK room=loc.<room>`                                                                                                                   |
+| `TAKE <id or name>`                 | `OK taken=<item-id>` (case-insensitive, multi-word names work)                                                                         |
+| `DROP <id or name>`                 | `OK dropped=<item-id>`                                                                                                                 |
+| `INVENTORY`                         | `OK ["bone","dagger"]`, one entry per unit held                                                                                        |
+| `TALK <npc>`                        | `OK {"npc","dialogue"}`; also advances quests                                                                                          |
+| `ATTACK <enemy>`                    | `OK {"attacker_hp","target_hp","damage","status", ...}`, status is `combat`, `victory` or `defeat`; see [Combat System](#combat-system) |
+| `STATUS`                            | `OK {"hp","max_hp","status", ...}`, status is `healthy`, `injured` (half HP or less) or `combat`                                       |
+| `QUEST <npc>`                       | `OK {"quest_id","description","reward","status", ...}`: accepts the NPC's next quest (`available`), or describes the one in progress (`active`) |
+| `QUESTS`                            | `OK [{"quest_id","status","progress", ...}]`, active quests then completed ones                                                        |
+| `WHO`                               | `OK {"room":[...],"server":N}`                                                                                                         |
+| `CHAT <GLOBAL\|ROOM\|GROUP> <text>` | `OK`                                                                                                                                   |
+| `GROUP CREATE`                      | `OK group=<id>`                                                                                                                        |
+| `GROUP INVITE <player>`             | `OK`                                                                                                                                   |
+| `GROUP JOIN <leader>`               | `OK group=<id>`                                                                                                                        |
+| `GROUP LEAVE`                       | `OK`                                                                                                                                   |
+| `QUIT`                              | `OK bye`, then the connection is closed                                                                                                |
 
-### Events pushed by the server
+### Events
 
-`EVT GLOBAL CHAT`, `EVT ROOM <room> CHAT`, `EVT GROUP CHAT`, `EVT GROUP CREATED|INVITED|JOIN|LEAVE|DISBAND`, `EVT ROOM <room> PRESENCE ENTER|LEAVE|ROSTER`, `EVT ROOM <room> MOB_SPAWN|MOB_DESPAWN|BOARD_SPAWN|ITEM_SPAWN|ITEM_DESPAWN|POS`, `EVT COMBAT START|HIT|STUN|STUN_APPLIED|STUN_HIT|END`, `EVT PLAYER_STATS`, `EVT CHAR_STATS`, `EVT INV_DATA`, `EVT EQUIP_DATA`, `EVT GOLD`, `EVT STAT_POINTS`, `EVT SHOP`, `EVT BOARD_QUESTS`, `EVT QUEST_DATA`, `EVT QUEST_UPDATE`, `EVT QUEST_RESET`, `EVT DIALOGUE`, `EVT DIALOGUE_CHOICE`.
+Standard: `EVT ROOM PRESENCE ENTER|LEAVE <name>`, `EVT ROOM CHAT`, `EVT GLOBAL CHAT`, `EVT GROUP INVITE|JOIN|LEAVE|CHAT`, `EVT STATS players=<count>`.
+
+Extensions: `EVT SESSION`, `EVT ROOM MOVED|POS|PRESENCE ROSTER|MOB_SPAWN|MOB_DESPAWN|BOARD_SPAWN|ITEM_SPAWN|ITEM_DESPAWN`, `EVT GROUP INVITE_SENT|DISBAND`, `EVT COMBAT START|HIT|STUN|STUN_APPLIED|STUN_HIT|END`, `EVT PLAYER_STATS`, `EVT CHAR_STATS`, `EVT INV_DATA`, `EVT EQUIP_DATA`, `EVT GOLD`, `EVT STAT_POINTS`, `EVT SHOP`, `EVT BOARD_QUESTS`, `EVT QUEST_DATA`, `EVT QUEST_UPDATE`, `EVT QUEST_RESET`, `EVT DIALOGUE`, `EVT DIALOGUE_CHOICE`.
+
+### Errors
+
+Every error line is defined in `server/src/errors.rs`. The RFC codes are used as specified: `201 NAME_IN_USE`, `301 NO_EXIT`, `401 NOT_IN_GROUP`, `402 ALREADY_IN_GROUP`, `404 ITEM_NOT_FOUND` / `ITEM_NOT_IN_INVENTORY` / `NPC_NOT_FOUND`, `405 NPC_NOT_HOSTILE`, `406 NO_QUEST_AVAILABLE`. `900 CONNECTION_FAILED` and `901 SEND_FAILED` are reported by the clients, when there is no server to answer.
+
+The RFC defines no code for the other situations, so we added: `202 NOT_CONNECTED`, `203 ALREADY_CONNECTED`, `204 BAD_CREDENTIALS`, `205 INVALID_NAME`, `302 EXIT_LOCKED`, `400 MALFORMED_COMMAND` / `LINE_TOO_LONG` / `INVALID_ENCODING` / `CONTROL_CHARACTER` / `UNKNOWN_SCOPE` / `UNKNOWN_STAT`, `404 PLAYER_NOT_FOUND` / `GROUP_NOT_FOUND` / `BOARD_SLOT_NOT_FOUND`, `411`-`413` (group invitations), `421`-`425` (items and equipment), `429 MOVE_COOLDOWN` / `ATTACK_COOLDOWN` / `CHAT_COOLDOWN`, `431`-`433` (shop), `441`-`443` (stat points), `451`-`453` (quest board), `461 NO_PENDING_ANSWER`, `500 INTERNAL_ERROR`.
+
+### Input validation
+
+Implemented in `server/src/input.rs`. A bad line is answered with an error and never closes the connection.
+
+- **Framing:** lines are rebuilt from the TCP stream, whether they are split over several packets or several arrive in one. A line that is not ended by `\n` when the connection closes is not executed.
+- **Length:** 1024 bytes per line at most, the value recommended by the RFC (`ERR 400 LINE_TOO_LONG`). Longer lines are discarded as they arrive, so they use no memory.
+- **Encoding:** lines that are not valid UTF-8 are refused (`ERR 400 INVALID_ENCODING`).
+- **Control characters:** refused (`ERR 400 CONTROL_CHARACTER`), except the tab, so a player cannot send escape sequences to the other terminals.
+- **Names:** 1 to 32 Unicode characters. `Server` (used by the server's own messages), `:` and `|` (separators in our events) and invisible characters are refused (`ERR 205 INVALID_NAME`).
+- **Positions:** `POS` refuses `NaN`, infinite and out-of-range values.
 
 ### Deviations and extensions
 
-| Area            | Behaviour here                                                                                                                                                                                                                       | Reason                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `CONNECT`       | Takes an optional password (second argument). Without it the session is a guest.                                                                                                                                                      | The server has persistent accounts; the GUI has a login form; guests ease testing.       |
-| Reply payloads  | Several replies are human-readable text (`LOOK`, `INVENTORY`, `STATUS`, `TAKE`, `DROP`) instead of the structured examples of the subject.                                                                                            | Written for readability in the CLI first.                                                |
-| Presence events | `EVT ROOM <room> PRESENCE ENTER <name> <skin> <x> <y>` carries the room id, a skin and a position.                                                                                                                                    | The GUI needs to place players in the room.                                              |
-| Extra commands  | `POS <x> <y>`, `INTERACT <npc>`, `ANSWER <npc> <answer>`, `EQUIP`, `UNEQUIP`, `EQUIPMENT`, `INFO`, `USE <item>`, `STATUP <stat>`, `STATRESET`, `BUY <npc> <item>`, `BOARD_QUESTS`, `BOARD_TAKE <slot>`, `BOARD_ABANDON`, `FLEE` (aliases `ESCAPE`, `FUIR`), `ATTACK_MAGIC`, `ATTACK_HEAVY`, `ATTACK_MAGIC_HEAVY`. | Needed by the GUI (position sync, NPC interaction, equipment, shop, board) and by combat. |
-| Extra events    | Every event of the list above that is not in the base RFC (`MOB_*`, `POS`, `*_DATA`, `GOLD`, `SHOP`, `COMBAT *`, `DIALOGUE*`, ...).                                                                                                    | Same reason. A client that only knows the base RFC can ignore them.                      |
-| `QUEST`         | Implemented. Returns one quest detail object (`OK { ... }`) for a specific id/name or for the first active quest when called without an argument.                                                                                      | Keeps `QUESTS` as the multi-quest listing command.                                       |
-| Errors          | Protocol errors are snake_case codes: `malformed_command`, `utilize_connect_first`, `already_logged_in`, `bad_credentials`, `unknown_direction`, `room_not_found`, `unknown_channel`, `chat_spam_forbidden`, `movement_cooldown_too_fast`, `attack_cooldown`, `item_unknown`, `item_not_in_inventory`, `npc_not_found`, `not_enough_gold`, `no_stat_points`, `temple_pass_required`, `internal_error`, ... Some gameplay errors are English sentences. | Historical; the code set should be unified (see developer notes).                        |
+| Area            | Behaviour here                                                                                       | Reason                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `CONNECT`       | Takes an optional password. Without it (RFC syntax) the session is a guest that is never saved.      | Persistent accounts; the GUI has a login form.                                                  |
+| `WHO`, `TALK`   | Reply in JSON, as in the examples of the subject. The RFC shows `OK players=<count>` and plain text. | The subject and the RFC disagree; the JSON form carries more information.                       |
+| JSON replies    | `ATTACK`, `STATUS`, `QUEST` and `QUESTS` have extra fields next to the RFC ones.                     | Level, gold, loot, objectives. Unknown fields can be ignored.                                   |
+| `QUEST`         | Also starts the quest. `available` means it was just offered and accepted.                           | The RFC has no separate command to accept a quest.                                              |
+| `GROUP JOIN`    | Needs an invitation to that group (`ERR 413 NOT_INVITED`).                                           | Group chat is private.                                                                          |
+| `MOVE` in fight | Leaving the room ends the fight.                                                                     | A client that only knows the RFC has no `FLEE` command and must not be stuck.                   |
+| Extra commands  | `GROUP`, `GROUP ACCEPT`, `POS`, `INTERACT`, `ANSWER`, `EQUIP`, `UNEQUIP`, `EQUIPMENT`, `INFO`, `USE`, `STATUP`, `STATRESET`, `BUY`, `BOARD_QUESTS`, `BOARD_TAKE`, `BOARD_ABANDON`, `FLEE` (aliases `ESCAPE`, `FUIR`), `ATTACK_MAGIC`, `ATTACK_HEAVY`, `ATTACK_MAGIC_HEAVY`. | Needed by the GUI (position sync, NPC interaction, equipment, shop, board) and by combat. |
+| Extra events    | The extension events listed above.                                                                   | Same reason.                                                                                    |
 
 ## Combat System
 
@@ -219,8 +248,8 @@ damage_to_player = max(1, enemy_attack - (defense + armor defense))   (special_d
 ```
 
 - Players start with **100 HP** (`max_hp`, raised by level-ups through stat points); enemies have their own `hp`, `damage`, `defense`, `special_defense` and `exp_reward` in `world.yaml`.
-- `STATUS` shows current HP, level, XP, gold, location and whether the player is in combat.
-- Every attack is rate-limited to one per second (`ERR attack_cooldown`).
+- `STATUS` returns the current HP, the combat status, level, XP, gold and location as JSON.
+- Every attack is rate-limited to one per second (`ERR 429 ATTACK_COOLDOWN`).
 - Combat results are broadcast: the replies and the `EVT COMBAT *` / `EVT PLAYER_STATS` events update the fighter, `EVT ROOM <room> MOB_DESPAWN` tells the room that a monster died, and fleeing and deaths are announced in the chat.
 
 **Combat commands (our additions to the base `ATTACK`).**
@@ -252,13 +281,13 @@ Quests are declared in `world.yaml` and driven by the server (`server/src/handle
 | `kill_mob` (`count`) | The player kills the target NPC `count` times (a per-player counter is kept).                                                             |
 | `answer_dialogue`    | The player answers the NPC with the expected answer (`ANSWER <npc> <answer>`). A wrong answer can show a custom line and reset the quest. |
 
-**Progression and validation.** Talking to the giver starts the quest; every stage is validated server-side (the client never says "I did it"), and the NPC dialogue changes with the stage. When the last stage is validated the quest is completed, moved to `completed_quests`, and the reward is granted, then `EVT QUEST_UPDATE` is sent. `QUESTS` returns the active quests as `id:name:description:objective:stage` entries separated by `|`; progress is saved with the account.
+**Progression and validation.** Talking to the giver starts the quest; every stage is validated server-side (the client never says "I did it"), and the NPC dialogue changes with the stage. When the last stage is validated the quest is completed, moved to `completed_quests`, and the reward is granted, then `EVT QUEST_UPDATE` is sent. `QUEST <npc>` accepts a quest without the dialogue, and `QUESTS` returns the active and completed quests as a JSON array; progress is saved with the account.
 
 **Rewards.** Experience (which can level the player up), gold, and items. Rewards listing the same item several times give several units.
 
 **Quests shipped.**
 
-1. **The Answer Protocol** (`main_quest`, giver: Queen): bring `urbosas_cimeter` (from the caves) to the Queen, then kill `Final_boss` in the temple. The temple is locked: entering it from the castle needs the `temple_pass` item (`ERR temple_pass_required` otherwise).
+1. **The Answer Protocol** (`main_quest`, giver: Queen): bring `urbosas_cimeter` (from the caves) to the Queen, then kill `Final_boss` in the temple. The temple is locked: entering it from the castle needs the `temple_pass` item (`ERR 302 EXIT_LOCKED` otherwise).
 2. **Dory's Gift** (`quest_dory`, giver: Dory): answer Dory's question correctly (`yes`). Reward: 50 XP and the `magical_strength_medaillon`.
 3. **Board quests** (replayable): the notice boards in `Start_oasis` and `Oasis2` share a pool of 6 kill quests generated by the server (kill 2-10 of a given mob, 10-20 gold per required kill). `BOARD_QUESTS` lists them, `BOARD_TAKE <slot>` locks one to a player, `BOARD_ABANDON` gives it back, and a completed slot is regenerated.
 
@@ -308,27 +337,30 @@ The server logs every event as **one JSON object per line**, with a timestamp, a
 ```
 {"timestamp":"2026-11-20T14:02:11","level":"INFO","event":"CONNECT","player":"alice","details":{"ip":"127.0.0.1:51234","type":"new"}}
 {"timestamp":"2026-11-20T14:02:15","level":"INFO","event":"COMMAND","player":"alice","details":{"raw":"ATTACK SandMonster"}}
-{"timestamp":"2026-11-20T14:02:15","level":"INFO","event":"RESPONSE","player":"alice","details":{"raw":"ATTACK SandMonster","response":"S: OK ..."}}
+{"timestamp":"2026-11-20T14:02:15","level":"INFO","event":"RESPONSE","player":"alice","details":{"raw":"ATTACK SandMonster","response":"OK ..."}}
 ```
 
-**Levels.** `INFO` for normal events, `WARN` for `AUTH_FAIL` and `ABUSE_PATTERN`, `ERROR` for `INTERNAL_ERROR` and `DB_ERROR`. Database errors are also printed on stderr (`[DB] ...`).
+**Levels.** `INFO` for normal events, `WARN` for `AUTH_FAIL`, `ABUSE_PATTERN` and `INVALID_INPUT`, `ERROR` for `INTERNAL_ERROR` and `DB_ERROR`. Database errors are also printed on stderr (`[DB] ...`).
 
 **Events logged.**
 
 | Event                                       | When                                                                                                        |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `CONNECT` / `DISCONNECT`                    | Login (with IP and address, account type new / returning / guest) and logout (`QUIT` or `connection_lost`). |
+| `CONNECT` / `DISCONNECT`                    | Login (with IP and address, account type new / returning / guest) and logout (`QUIT`, `connection_lost`, `send_failed` or `server_closed`). |
 | `AUTH_FAIL`                                 | Wrong password.                                                                                             |
 | `COMMAND`                                   | **Every** command received, with the player name (or `anonymous` plus the address before login).            |
 | `RESPONSE`                                  | **Every** reply sent back, including error codes. Combat, quest and NPC results are visible in these texts.  |
 | `TAKE`, `DROP`                              | Item movements between inventory and ground.                                                                |
 | `DEATH`                                     | A player killed by a monster (with the killer).                                                             |
 | `BOARD_TAKE`, `BOARD_ABANDON`, `BOARD_COMPLETE` | Quest-board progress.                                                                                   |
+| `INVALID_INPUT`                             | A line was refused (too long, not UTF-8, control character). Only the reason and the size are logged.       |
 | `ABUSE_PATTERN`                             | Suspicious behaviour (see below).                                                                           |
+
+Passwords are never logged: `CONNECT alice secret` is written as `CONNECT alice ***`. `logs.json` is generated at runtime and is not versioned.
 
 The very frequent `POS` commands are not logged, to keep the log readable and the server fast. Writing one line per event is cheap and does not hold the game state lock.
 
-**Abuse detection.** The server logs `ABUSE_PATTERN` (level `WARN`) in two cases: `rapid_connections` when one IP opens 5 or more connections within 10 seconds, and `command_flooding` when a connection sends 25 or more commands within 2 seconds (logged at most every 5 seconds). Spam is also limited by cooldowns (`ERR movement_cooldown_too_fast`, `ERR attack_cooldown`, `ERR chat_spam_forbidden`).
+**Abuse detection.** The server logs `ABUSE_PATTERN` (level `WARN`) in two cases: `rapid_connections` when one IP opens 5 or more connections within 10 seconds, and `command_flooding` when a connection sends 25 or more commands within 2 seconds (logged at most every 5 seconds). Spam is also limited by cooldowns (`ERR 429 MOVE_COOLDOWN`, `ATTACK_COOLDOWN`, `CHAT_COOLDOWN`).
 
 **Monitoring.** Follow the log live with `tail -f logs.json`; filter with `grep '"event":"AUTH_FAIL"' logs.json` or `jq 'select(.event=="DEATH")' logs.json`. Repeated `AUTH_FAIL` or `ABUSE_PATTERN` entries from one IP indicate guessing or flooding.
 
@@ -350,9 +382,9 @@ All tests are manual; start the server (`make run-server`) and open clients with
 
 Test items by having alice `TAKE Dague` and then `LOOK` from bob's client: the item is gone for bob. After `DROP Dague` it is visible and takeable again. Test disconnects by killing one client with Ctrl-C: the other must see `PRESENCE LEAVE` and keep working.
 
-**Groups.** `GROUP CREATE` (alice), `GROUP INVITE bob`, `GROUP ACCEPT` (bob), `CHAT GROUP hi`, `GROUP`, `GROUP LEAVE`.
+**Groups.** `GROUP CREATE` (alice), `GROUP INVITE bob`, `GROUP JOIN alice` (bob), `CHAT GROUP hi`, `GROUP`, `GROUP LEAVE`.
 
-**Combat.** Go to the sand monster: from `Start_oasis`, `MOVE west` reaches `Wild3`. `LOOK` shows `SandMonster`. Send `ATTACK SandMonster` repeatedly (at least 1 s apart; faster answers `ERR attack_cooldown`). Check the damage in each reply, `STATUS`, the XP gain and the `MOB_DESPAWN` event on kill. Also try `ATTACK_MAGIC`, `ATTACK_HEAVY` (the next turn the enemy hits for free) and `FLEE` (about 3 times out of 4 it succeeds). Let the monster beat you to check the death path: you must reappear in `Start_oasis` with 30% HP. Wait for the monster's `respawn_time` and send another command to see it respawn.
+**Combat.** Go to the sand monster: from `Start_oasis`, `MOVE west` reaches `Wild3`. `LOOK` shows `SandMonster`. Send `ATTACK SandMonster` repeatedly (at least 1 s apart; faster answers `ERR 429 ATTACK_COOLDOWN`). Check the damage in each reply, `STATUS`, the XP gain and the `MOB_DESPAWN` event on kill. Also try `ATTACK_MAGIC`, `ATTACK_HEAVY` (the next turn the enemy hits for free) and `FLEE` (about 3 times out of 4 it succeeds). Let the monster beat you to check the death path: you must reappear in `Start_oasis` with 30% HP. Wait for the monster's `respawn_time` and send another command to see it respawn.
 
 **Quests.**
 
@@ -360,7 +392,7 @@ Test items by having alice `TAKE Dague` and then `LOOK` from bob's client: the i
 - *The Answer Protocol:* `TALK Queen` in `City`; from `Start_oasis` go `south, west, west, south, south` to `Cave4` and `TAKE urbosas_cimeter`; walk back and `TALK Queen` again (the item is handed over and stage 2 starts); then go `City → east (Castle) → east` (needs `temple_pass`) to `Temple1` ... `Temple4` and defeat `Final_boss`. Check `QUESTS` after each step.
 - *Board:* in `Start_oasis`, `BOARD_QUESTS`, `BOARD_TAKE 1`, kill the requested mobs, then check the reward and the regenerated slot; `BOARD_ABANDON` releases a taken quest.
 
-**Persistence.** Quit, restart the server and `CONNECT` again with the same name and password: level, XP, inventory, room and position are restored; a wrong password answers `ERR bad_credentials`. A guest session (`CONNECT bob` without password) is not saved.
+**Persistence.** Quit, restart the server and `CONNECT` again with the same name and password: level, XP, inventory, room and position are restored; a wrong password answers `ERR 204 BAD_CREDENTIALS`. A guest session (`CONNECT bob` without password) is not saved.
 
 **Logging and abuse.** `tail -f logs.json` while playing: every command and response must appear. Open 5 connections within 10 seconds, or paste 25 commands at once, and look for `ABUSE_PATTERN`.
 

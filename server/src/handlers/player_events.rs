@@ -11,7 +11,7 @@ pub(crate) fn is_bevy_inventory_slot(slot: &str) -> bool {
 
 pub(crate) fn get_inv_data_event(player: &crate::state::Player, world: &WorldData) -> String {
     if player.inventory.is_empty() {
-        return "S: EVT INV_DATA empty\n".to_string();
+        return "EVT INV_DATA empty\n".to_string();
     }
     let mut data_objets = Vec::new();
     for (id, count) in player.inventory.iter() {
@@ -42,9 +42,9 @@ pub(crate) fn get_inv_data_event(player: &crate::state::Player, world: &WorldDat
         ));
     }
     if data_objets.is_empty() {
-        return "S: EVT INV_DATA empty\n".to_string();
+        return "EVT INV_DATA empty\n".to_string();
     }
-    format!("S: EVT INV_DATA {}\n", data_objets.join("|"))
+    format!("EVT INV_DATA {}\n", data_objets.join("|"))
 }
 
 pub(crate) fn get_equip_data_event(player: &crate::state::Player, world: &WorldData) -> String {
@@ -87,7 +87,7 @@ pub(crate) fn get_equip_data_event(player: &crate::state::Player, world: &WorldD
         })
         .unwrap_or_else(|| "none".to_string());
     format!(
-        "S: EVT EQUIP_DATA chest:{}|weapon:{}|medaillon:{}\n",
+        "EVT EQUIP_DATA chest:{}|weapon:{}|medaillon:{}\n",
         chest, weapon, medaillon
     )
 }
@@ -139,14 +139,14 @@ pub(crate) fn get_char_stats_event_with_world(player: &crate::state::Player, wor
             .map(|a| a.special_defense)
             .unwrap_or(0);
     format!(
-        "S: EVT CHAR_STATS {} {} {} {} {} {}\n",
+        "EVT CHAR_STATS {} {} {} {} {} {}\n",
         total_dmg, total_spe_dmg, total_def, total_spe_def, player.max_hp, player.stat_points
     )
 }
 
 pub(crate) fn player_stats_event(player: &crate::state::Player) -> String {
     format!(
-        "S: EVT PLAYER_STATS {} {} {} {} {}\n",
+        "EVT PLAYER_STATS {} {} {} {} {}\n",
         player.hp, player.max_hp, player.xp_bar.current, player.xp_bar.requiered, player.level
     )
 }

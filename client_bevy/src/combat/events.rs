@@ -49,6 +49,15 @@ pub(crate) fn setup_combat_overlay(
     ));
 }
 
+/// Damage of a winning attack: `OK {"attacker_hp":..,"damage":..,"status":"victory",..}`.
+fn victory_damage(line: &str) -> Option<i32> {
+    let reply: serde_json::Value = serde_json::from_str(line.strip_prefix("OK ")?).ok()?;
+    if reply.get("status")?.as_str()? != "victory" {
+        return None;
+    }
+    reply.get("damage")?.as_i64()?.try_into().ok()
+}
+
 pub(crate) fn listen_combat_events(
     mut events: EventReader<ServerMessageEvent>,
     asset_server: Res<AssetServer>,
@@ -57,8 +66,8 @@ pub(crate) fn listen_combat_events(
     for ev in events.read() {
         let line = &ev.0;
 
-        // S: EVT COMBAT START <id> <sprite> <hp> <max_hp> <bg> <name>
-        if let Some(rest) = line.strip_prefix("S: EVT COMBAT START ") {
+        // EVT COMBAT START <id> <sprite> <hp> <max_hp> <bg> <name>
+        if let Some(rest) = line.strip_prefix("EVT COMBAT START ") {
             let parts: Vec<&str> = rest.split_whitespace().collect();
             if parts.len() >= 6 {
                 combat.selected_action = 0;
@@ -84,8 +93,8 @@ pub(crate) fn listen_combat_events(
             }
         }
 
-        // S: EVT COMBAT HIT <enemy_hp> <max_hp> <dmg_dealt> <dmg_taken>
-        if let Some(rest) = line.strip_prefix("S: EVT COMBAT HIT ") {
+        // EVT COMBAT HIT <enemy_hp> <max_hp> <dmg_dealt> <dmg_taken>
+        if let Some(rest) = line.strip_prefix("EVT COMBAT HIT ") {
             let parts: Vec<&str> = rest.split_whitespace().collect();
             if parts.len() >= 4 {
                 combat.enemy_hp = parts[0].parse().unwrap_or(combat.enemy_hp);
@@ -96,19 +105,19 @@ pub(crate) fn listen_combat_events(
             }
         }
 
-        if let Some(rest) = line.strip_prefix("S: EVT COMBAT STUN_APPLIED ") {
+        if let Some(rest) = line.strip_prefix("EVT COMBAT STUN_APPLIED ") {
             let turns = rest.trim().parse::<u32>().unwrap_or(0);
             combat.skip_next_player_turn = turns > 0;
         }
 
-        if let Some(rest) = line.strip_prefix("S: EVT COMBAT STUN ") {
+        if let Some(rest) = line.strip_prefix("EVT COMBAT STUN ") {
             let player_name = rest.trim().replace('_', " ");
             combat.combat_message =
                 format!("{} is stunned by his previous attack and can't moove.", player_name);
             combat.message_timer = 1.8;
         }
 
-        if let Some(rest) = line.strip_prefix("S: EVT COMBAT STUN_HIT ") {
+        if let Some(rest) = line.strip_prefix("EVT COMBAT STUN_HIT ") {
             let parts: Vec<&str> = rest.split_whitespace().collect();
             if parts.len() >= 3 {
                 combat.enemy_hp = parts[0].parse().unwrap_or(combat.enemy_hp);
@@ -119,35 +128,26 @@ pub(crate) fn listen_combat_events(
 
         // Result of the "Item" button: only the server knows if a potion was available.
         if combat.in_combat {
-            if line.starts_with("S: ERR item_not_in_inventory") {
+            if line.starts_with("ERR 404 ITEM_NOT_IN_INVENTORY") {
                 combat.combat_message = "You don't have any Healing Potion!".to_string();
                 combat.message_timer = 1.5;
-            } else if line.starts_with("S: ERR Your HP is already full") {
+            } else if line.starts_with("ERR 424 HP_FULL") {
                 combat.combat_message = "Your HP is already full!".to_string();
                 combat.message_timer = 1.5;
-            } else if let Some(rest) = line.strip_prefix("S: OK Used ") {
+            } else if let Some(rest) = line.strip_prefix("OK Used ") {
                 let summary = rest.split(" (HP:").next().unwrap_or(rest);
                 combat.combat_message = format!("Used {}", summary);
                 combat.message_timer = 1.5;
             }
         }
 
-        // Extract damage numbers when defeating a monster (server sends OK line without EVT COMBAT HIT)
-        if let Some(rest) = line.strip_prefix("S: OK You dealt ") {
-            if let Some(dmg_str) = rest.split_whitespace().next() && let Ok(dmg) = dmg_str.parse::<i32>() {
-                combat.pending_dealt = dmg;
-            }
-        } else if let Some(rest) = line.strip_prefix("S: OK Magic deals ") {
-            if let Some(token) = rest.split_whitespace().next() {
-                let clean = token.trim_end_matches('.');
-                if let Ok(dmg) = clean.parse::<i32>() {
-                    combat.pending_dealt = dmg;
-                }
-            }
+        // The killing blow has no EVT COMBAT HIT: its damage is in the attack's reply.
+        if let Some(damage) = victory_damage(line) {
+            combat.pending_dealt = damage;
         }
 
-        // S: EVT COMBAT END <reason>
-        if let Some(rest) = line.strip_prefix("S: EVT COMBAT END ") {
+        // EVT COMBAT END <reason>
+        if let Some(rest) = line.strip_prefix("EVT COMBAT END ") {
             let reason = rest.trim().to_string();
             combat.pending_end = Some(reason.clone());
             if reason == "victory" {

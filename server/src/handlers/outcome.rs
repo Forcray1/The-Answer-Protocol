@@ -10,7 +10,7 @@ use domain::{CombatState, ItemBucket, RoomId};
 
 use crate::state::{Player, ServerState, START_ROOM};
 use crate::world::WorldData;
-use crate::events::{to_player_from, to_room, to_all, GlobalEvent};
+use crate::events::{to_room, to_all, GlobalEvent};
 use crate::logging::log_event;
 use crate::handlers::board::process_board_quest_kill;
 use crate::handlers::player_events::player_stats_event;
@@ -39,13 +39,13 @@ pub(crate) fn notify_player_respawn(
     to_room(
         tx,
         Some(addr),
-        format!("S: EVT ROOM PRESENCE LEAVE {}\n", username),
+        format!("EVT ROOM PRESENCE LEAVE {}\n", username),
         old_room,
     );
     to_room(
         tx,
         Some(addr),
-        format!("S: EVT ROOM PRESENCE ENTER {}\n", username),
+        format!("EVT ROOM PRESENCE ENTER {}\n", username),
         RoomId::from(START_ROOM),
     );
     to_room(
@@ -59,24 +59,11 @@ pub(crate) fn notify_player_respawn(
         ),
         RoomId::from(START_ROOM),
     );
-    let _ = tx.send(GlobalEvent {
-        sender_addr: Some(addr),
-        message: "S: OK room=loc.Start_oasis\n".to_string(),
-        target_room: Some(RoomId::from(START_ROOM)),
-        target_group: None,
-        target_player: Some(addr),
-    });
-    to_player_from(
-        tx,
-        addr,
-        "S: OK Player got back to spawn after dying.\n".to_string(),
-        addr,
-    );
     to_room(
         tx,
         Some(addr),
         format!(
-            "S: EVT ROOM POS {} {} {}\n",
+            "EVT ROOM POS {} {} {}\n",
             username, crate::state::DEATH_RESPAWN_X as i64, crate::state::DEATH_RESPAWN_Y as i64
         ),
         RoomId::from(START_ROOM),
@@ -109,18 +96,12 @@ pub(crate) fn kill_player(
     };
     if !username.is_empty() {
         notify_player_respawn(tx, addr, old_room, &username, &skin);
-        to_player_from(
-            tx,
-            addr,
-            final_stats.clone(),
-            addr,
-        );
     }
     to_all(
         tx,
         Some(addr),
         format!(
-            "S: EVT GLOBAL CHAT Server A player was killed by {}!\n",
+            "EVT GLOBAL CHAT Server A player was killed by {}!\n",
             monster_name
         ),
     );
@@ -136,8 +117,12 @@ pub(crate) fn remove_dead_monster(
     state: &mut ServerState,
     world: &WorldData,
 ) {
-    if let Some(player) = state.players.get_mut(&addr) {
-        player.combat = CombatState::Idle;
+    // Everybody who was fighting this monster is out of combat.
+    for player in state.players.values_mut() {
+        if matches!(&player.combat, CombatState::InCombat { target } if target == m_id) {
+            player.combat = CombatState::Idle;
+            player.stunned_turns = 0;
+        }
     }
     state.active_combats.remove(&addr);
     if let Some(npcs_in_room) = state.room_npcs.get_mut(room) {
@@ -185,8 +170,39 @@ fn kill_gold(m_id: &domain::NpcId, world: &WorldData) -> i32 {
         .max(0)
 }
 
+/// What a kill gave, ready to be reported to the player.
+#[derive(Default)]
+pub(crate) struct KillReward {
+    /// Display names of the looted items.
+    pub drops: Vec<String>,
+    /// Quest messages shown to the player ("[QUEST] Temple Threat 1/1").
+    pub notices: Vec<String>,
+    /// `EVT` lines refreshing the client.
+    pub events: String,
+}
+
+/// `OK {...}` reply of every attack. RFC 42TAP requires attacker_hp, target_hp, damage and
+/// status (`combat`, `victory` or `defeat`); `extra` adds our own fields.
+pub(crate) fn combat_reply(
+    attacker_hp: i32,
+    target_hp: i32,
+    damage: i32,
+    status: &str,
+    extra: serde_json::Value,
+) -> String {
+    let mut reply = json!({
+        "attacker_hp": attacker_hp.max(0),
+        "target_hp": target_hp.max(0),
+        "damage": damage,
+        "status": status,
+    });
+    if let (Some(reply), Some(extra)) = (reply.as_object_mut(), extra.as_object()) {
+        reply.extend(extra.clone());
+    }
+    format!("OK {}\n", reply)
+}
+
 /// Gives the rewards of a kill (XP, gold, loot, quest progress), whatever the attack type.
-/// Returns the names of the drops and the stats and quest lines for the reply.
 pub(crate) fn reward_kill(
     addr: SocketAddr,
     m_id: &domain::NpcId,
@@ -195,60 +211,70 @@ pub(crate) fn reward_kill(
     state: &mut ServerState,
     world: &WorldData,
     tx: &Sender<GlobalEvent>,
-) -> (Vec<String>, String) {
+) -> KillReward {
     let Some(player) = state.players.get_mut(&addr) else {
-        return (Vec::new(), String::new());
+        return KillReward::default();
     };
     player.add_xp_with_world(exp_gained, world);
     player.add_money(kill_gold(m_id, world));
     let drop_names = roll_drops(player, drops, world);
-    let quest_lines = record_kill_for_quests(addr, m_id, player, world, tx);
-    let reply = format!("{}{}", player_stats_event(player), quest_lines);
-    (drop_names, reply)
+    let (quest_events, notices) = record_kill_for_quests(addr, m_id, player, world, tx);
+    KillReward {
+        drops: drop_names,
+        notices,
+        events: format!("{}{}", player_stats_event(player), quest_events),
+    }
 }
 
 /// Final step of a won fight: despawns the mob for the room, settles the board quest
-/// and builds the reply. `headline` is the first sentence ("You dealt 12 damage").
+/// and builds the reply.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn announce_victory(
     addr: SocketAddr,
     player_name: &str,
     m_id: &domain::NpcId,
     room: &RoomId,
-    headline: String,
-    monster_name: &str,
+    damage: i32,
     exp_gained: i32,
-    drop_names: &[String],
-    mut stat_str: String,
+    reward: KillReward,
     state: &mut ServerState,
     world: &WorldData,
     tx: &Sender<GlobalEvent>,
 ) -> String {
+    let KillReward {
+        drops,
+        mut notices,
+        mut events,
+    } = reward;
     to_room(
         tx,
         None,
-        format!("S: EVT ROOM MOB_DESPAWN {}\n", m_id),
+        format!("EVT ROOM MOB_DESPAWN {}\n", m_id),
         room.clone(),
     );
-    let board_bonus = process_board_quest_kill(player_name, m_id.as_str(), state);
+    let board_notice = process_board_quest_kill(player_name, m_id.as_str(), state);
+    if !board_notice.is_empty() {
+        notices.push(board_notice.trim().to_string());
+    }
     // Keep the HUD gold and the quest journal counters up to date after every kill.
+    let mut attacker_hp = 0;
     if let Some(p) = state.players.get(&addr) {
-        stat_str.push_str(&format!("S: EVT GOLD {}\n", p.money));
-        stat_str.push_str(&quest_data_event(p, state, world));
+        attacker_hp = p.hp;
+        events.push_str(&format!("EVT GOLD {}\n", p.money));
+        events.push_str(&quest_data_event(p, state, world));
     }
-    let gold = kill_gold(m_id, world);
-    let gold_text = if gold > 0 {
-        format!(", +{} gold", gold)
-    } else {
-        String::new()
-    };
-    let mut msg = format!(
-        "S: EVT COMBAT END victory\nS: OK {}. {} collapses! (+{} EXP{}){}\n",
-        headline, monster_name, exp_gained, gold_text, board_bonus
+    let reply = combat_reply(
+        attacker_hp,
+        0,
+        damage,
+        "victory",
+        json!({
+            "target": m_id.as_str(),
+            "exp": exp_gained,
+            "gold": kill_gold(m_id, world),
+            "drops": drops,
+            "notices": notices,
+        }),
     );
-    if !drop_names.is_empty() {
-        msg.push_str(&format!("You obtain: {}\n", drop_names.join(", ")));
-    }
-    msg.push_str(&stat_str);
-    msg
+    format!("{}EVT COMBAT END victory\n{}", reply, events)
 }

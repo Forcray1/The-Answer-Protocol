@@ -25,7 +25,7 @@ pub(crate) fn handle_equip_data(
     mut slots_query: Query<(Entity, &EquipmentSlot)>,
 ) {
     for ev in events.read() {
-        if let Some(data) = ev.0.strip_prefix("S: EVT EQUIP_DATA ") {
+        if let Some(data) = ev.0.strip_prefix("EVT EQUIP_DATA ") {
             for item in data.trim().split('|') {
                 let parts: Vec<&str> = item.split(':').collect();
                 if parts.len() >= 2 {

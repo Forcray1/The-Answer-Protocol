@@ -109,7 +109,7 @@ pub(crate) fn handle_quest_data(
     // Each event is a full list, so only the latest one of this frame matters.
     let Some(data) = events
         .read()
-        .filter_map(|ev| ev.0.strip_prefix("S: EVT QUEST_DATA "))
+        .filter_map(|ev| ev.0.strip_prefix("EVT QUEST_DATA "))
         .last()
     else {
         return;

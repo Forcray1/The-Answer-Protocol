@@ -1,7 +1,7 @@
 //! Shop UI — opens when the player talks to a merchant NPC.
 //!
 //! Protocol (server → client):
-//!   `S: EVT SHOP <npc_id> <player_gold> <item_id>:<name>:<price>:<sprite>:<can_buy>|…`
+//!   `EVT SHOP <npc_id> <player_gold> <item_id>:<name>:<price>:<sprite>:<can_buy>|…`
 //!
 //! Protocol (client → server):
 //!   `BUY <npc_id> <item_id>`
@@ -196,13 +196,13 @@ fn setup_shop_ui(mut commands: Commands) {
 
 // Systems
 
-/// Parses `S: EVT SHOP` and `S: EVT GOLD` messages.
+/// Parses `EVT SHOP` and `EVT GOLD` messages.
 fn handle_shop_events(
     mut events: EventReader<ServerMessageEvent>,
     mut shop: ResMut<ShopState>,
 ) {
     for ev in events.read() {
-        if let Some(rest) = ev.0.strip_prefix("S: EVT SHOP ") {
+        if let Some(rest) = ev.0.strip_prefix("EVT SHOP ") {
             // Format: `<npc_id> <player_gold> <entries>`
             let mut parts = rest.splitn(3, ' ');
             let Some(npc_id) = parts.next() else { continue };
@@ -243,14 +243,14 @@ fn handle_shop_events(
     }
 }
 
-/// Tracks `S: EVT GOLD <amount>` to update the displayed gold without re-opening the shop.
+/// Tracks `EVT GOLD <amount>` to update the displayed gold without re-opening the shop.
 fn handle_gold_event(
     mut events: EventReader<ServerMessageEvent>,
     mut shop: ResMut<ShopState>,
     mut gold_q: Query<&mut Text, With<ShopGoldText>>,
 ) {
     for ev in events.read() {
-        if let Some(rest) = ev.0.strip_prefix("S: EVT GOLD ") && let Ok(gold) = rest.trim().parse::<i32>() {
+        if let Some(rest) = ev.0.strip_prefix("EVT GOLD ") && let Ok(gold) = rest.trim().parse::<i32>() {
             // A new amount can change which items are affordable.
             if shop.player_gold != gold {
                 shop.player_gold = gold;

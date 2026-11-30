@@ -1,5 +1,6 @@
 use std::time::Duration;
 use bevy::prelude::*;
+use crate::game::entered_room;
 use crate::net::ServerMessageEvent;
 use crate::player::animation::animate;
 use crate::player::components::{LocalPlayer, LocalPlayerName, PendingDeathRespawn, PlayerAnimation, RemotePlayer};
@@ -19,60 +20,49 @@ pub(crate) fn handle_presence_events(
     >,
 ) {
     for ev in events.read() {
-        // Detect death: server sends "S: EVT COMBAT END defeat" before the room switch.
+        // Detect death: server sends "EVT COMBAT END defeat" before the room switch.
         if ev.0.contains("COMBAT END defeat") {
             pending_death.0 = true;
             continue;
         }
 
-        if ev.0.starts_with("S: OK room=loc.") {
+        if let Some(room_name) = entered_room(&ev.0) {
             for (entity, _) in &remotes {
                 commands.entity(entity).despawn_recursive();
             }
 
-            // The dying player never receives the PRESENCE ENTER GlobalEvent
-            // (broadcaster filters it because sender_addr == addr).
-            // The only position-related event they receive is this room=loc line,
-            // so apply the death snap here and consume the flag.
-            if pending_death.0 {
-                let room_name = ev
-                    .0
-                    .strip_prefix("S: OK room=loc.")
-                    .and_then(|r| r.split_whitespace().next())
-                    .unwrap_or_default();
-                if room_name == "Start_oasis" {
-                    pending_death.0 = false;
-                    if let Ok((mut transform, mut anim, mut texture)) =
-                        local_query.get_single_mut()
-                    {
-                        transform.translation.x = DEATH_RESPAWN_POINT.x;
-                        transform.translation.y = DEATH_RESPAWN_POINT.y;
-                        animate(
-                            &mut anim,
-                            &mut texture,
-                            Duration::from_millis(0),
-                            false,
-                            Vec2::ZERO,
-                        );
-                    }
+            // The dying player never receives its own PRESENCE ENTER event: the room change
+            // is the only position-related line it gets, so apply the death snap here.
+            if pending_death.0 && room_name == "Start_oasis" {
+                pending_death.0 = false;
+                if let Ok((mut transform, mut anim, mut texture)) = local_query.get_single_mut() {
+                    transform.translation.x = DEATH_RESPAWN_POINT.x;
+                    transform.translation.y = DEATH_RESPAWN_POINT.y;
+                    animate(
+                        &mut anim,
+                        &mut texture,
+                        Duration::from_millis(0),
+                        false,
+                        Vec2::ZERO,
+                    );
                 }
             }
             continue;
         }
 
         let p: Vec<&str> = ev.0.split_whitespace().collect();
-        if p.len() < 4 || p[0] != "S:" || p[1] != "EVT" || p[2] != "ROOM" {
+        if p.len() < 3 || p[0] != "EVT" || p[1] != "ROOM" {
             continue;
         }
 
-        match p[3] {
-            "PRESENCE" if p.len() >= 6 => {
-                let name = p[5];
-                match p[4] {
-                    "ENTER" | "ROSTER" if p.len() >= 9 => {
-                        let skin = p[6];
+        match p[2] {
+            "PRESENCE" if p.len() >= 5 => {
+                let name = p[4];
+                match p[3] {
+                    "ENTER" | "ROSTER" if p.len() >= 8 => {
+                        let skin = p[5];
                         let server_pos =
-                            Vec2::new(p[7].parse().unwrap_or(0.0), p[8].parse().unwrap_or(0.0));
+                            Vec2::new(p[6].parse().unwrap_or(0.0), p[7].parse().unwrap_or(0.0));
 
                         if Some(name) == local_name.0.as_deref() {
                             // On death: force the respawn coords regardless of what the server sent.
@@ -123,12 +113,12 @@ pub(crate) fn handle_presence_events(
                     _ => {}
                 }
             }
-            "POS" if p.len() >= 7 => {
-                let name = p[4];
+            "POS" if p.len() >= 6 => {
+                let name = p[3];
                 if Some(name) == local_name.0.as_deref() {
                     continue;
                 }
-                let target = Vec2::new(p[5].parse().unwrap_or(0.0), p[6].parse().unwrap_or(0.0));
+                let target = Vec2::new(p[4].parse().unwrap_or(0.0), p[5].parse().unwrap_or(0.0));
                 for (_, mut r) in &mut remotes {
                     if r.name == name {
                         r.target = target;

@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 
+use crate::errors;
 use crate::state::ServerState;
 use crate::world::WorldData;
 use crate::logging::log_event;
@@ -10,10 +11,10 @@ use crate::handlers::quest_log::quest_data_event;
 /// `BOARD_QUESTS` — return the 6 board quest slots to the requesting player.
 pub(crate) fn handle_board_quests(addr: SocketAddr, state: &ServerState) -> String {
     if !state.players.contains_key(&addr) {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     }
     let wire = state.board_quests.to_wire();
-    format!("S: EVT BOARD_QUESTS {}\n", wire)
+    format!("OK\nEVT BOARD_QUESTS {}\n", wire)
 }
 
 /// `BOARD_TAKE <slot>` — player accepts the quest in the given 1-based slot.
@@ -25,11 +26,11 @@ pub(crate) fn handle_board_take(
 ) -> String {
     let player_name = match state.players.get(&addr) {
         Some(p) => p.username.clone(),
-        None => return "S: ERR utilize_connect_first\n".to_string(),
+        None => return errors::NOT_CONNECTED.to_string(),
     };
     // Player may only hold one board quest at a time.
     if state.board_quests.player_slot(&player_name).is_some() {
-        return "S: ERR You already have an active board quest. Abandon it first.\n".to_string();
+        return errors::BOARD_QUEST_ACTIVE.to_string();
     }
     let idx = slot.wrapping_sub(1); // convert 1-based to 0-based
     match state.board_quests.slots.get_mut(idx) {
@@ -53,12 +54,12 @@ pub(crate) fn handle_board_take(
                 .map(|p| quest_data_event(p, state, world))
                 .unwrap_or_default();
             format!(
-                "S: OK Board quest accepted: kill {} {} {} ({} gold).\nS: EVT BOARD_QUESTS {}\n{}",
+                "OK Board quest accepted: kill {} {} {} ({} gold).\nEVT BOARD_QUESTS {}\n{}",
                 count, mob, loc, gold, wire, quest_data
             )
         }
-        Some(_) => "S: ERR This quest is already taken by another player.\n".to_string(),
-        None => "S: ERR Invalid slot number (1-6).\n".to_string(),
+        Some(_) => errors::BOARD_QUEST_TAKEN.to_string(),
+        None => errors::BOARD_SLOT_NOT_FOUND.to_string(),
     }
 }
 
@@ -70,7 +71,7 @@ pub(crate) fn handle_board_abandon(
 ) -> String {
     let player_name = match state.players.get(&addr) {
         Some(p) => p.username.clone(),
-        None => return "S: ERR utilize_connect_first\n".to_string(),
+        None => return errors::NOT_CONNECTED.to_string(),
     };
     if let Some(slot) = state.board_quests.player_slot_mut(&player_name) {
         slot.taken_by = None;
@@ -84,11 +85,11 @@ pub(crate) fn handle_board_abandon(
             .map(|p| quest_data_event(p, state, world))
             .unwrap_or_default();
         format!(
-            "S: OK Board quest abandoned.\nS: EVT BOARD_QUESTS {}\n{}",
+            "OK Board quest abandoned.\nEVT BOARD_QUESTS {}\n{}",
             wire, quest_data
         )
     } else {
-        "S: ERR You have no active board quest.\n".to_string()
+        errors::NO_BOARD_QUEST.to_string()
     }
 }
 

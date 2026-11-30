@@ -157,8 +157,8 @@ fn show_npc_dialogue_popup(
 
     for ev in events.read() {
         // Choice dialogue
-        // Format: `S: EVT DIALOGUE_CHOICE <npc_key> <pages>||CHOICES||<text>:<ans>|…`
-        if let Some(rest) = ev.0.strip_prefix("S: EVT DIALOGUE_CHOICE ") {
+        // Format: `EVT DIALOGUE_CHOICE <npc_key> <pages>||CHOICES||<text>:<ans>|…`
+        if let Some(rest) = ev.0.strip_prefix("EVT DIALOGUE_CHOICE ") {
             let mut split = rest.splitn(2, ' ');
             let Some(speaker) = split.next() else {
                 continue;
@@ -217,7 +217,7 @@ fn show_npc_dialogue_popup(
         }
 
         // Classic Dialogue
-        let Some(rest) = ev.0.strip_prefix("S: EVT DIALOGUE ") else {
+        let Some(rest) = ev.0.strip_prefix("EVT DIALOGUE ") else {
             continue;
         };
 

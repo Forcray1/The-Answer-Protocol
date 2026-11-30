@@ -9,7 +9,7 @@ pub(crate) fn handle_char_stats(
     mut statup_btn_q: Query<&mut Visibility, With<StatUpBtn>>,
 ) {
     for ev in events.read() {
-        if let Some(data) = ev.0.strip_prefix("S: EVT CHAR_STATS ") {
+        if let Some(data) = ev.0.strip_prefix("EVT CHAR_STATS ") {
             let parts: Vec<&str> = data.split_whitespace().collect();
             let values: Vec<i32> = parts.iter().filter_map(|p| p.parse().ok()).collect();
             if values.len() >= 5 {
@@ -44,7 +44,7 @@ pub(crate) fn handle_gold_event(
     mut gold_q: Query<&mut Text, With<InventoryGoldText>>,
 ) {
     for ev in events.read() {
-        if let Some(rest) = ev.0.strip_prefix("S: EVT GOLD ") && let Ok(gold) = rest.trim().parse::<i32>() {
+        if let Some(rest) = ev.0.strip_prefix("EVT GOLD ") && let Ok(gold) = rest.trim().parse::<i32>() {
             inv_state.player_gold = gold;
             if let Ok(mut t) = gold_q.get_single_mut() {
                 t.sections[0].value = gold.to_string();
@@ -59,7 +59,7 @@ pub(crate) fn handle_stat_points_event(
     mut statup_btn_q: Query<&mut Visibility, With<StatUpBtn>>,
 ) {
     for ev in events.read() {
-        if let Some(rest) = ev.0.strip_prefix("S: EVT STAT_POINTS ") && let Ok(points) = rest.trim().parse::<i32>() {
+        if let Some(rest) = ev.0.strip_prefix("EVT STAT_POINTS ") && let Ok(points) = rest.trim().parse::<i32>() {
             if let Ok(mut t) = sp_text_q.get_single_mut() {
                 t.sections[0].value = points.to_string();
             }

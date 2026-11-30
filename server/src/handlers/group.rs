@@ -1,49 +1,40 @@
 //! `GROUP` commands.
 
 use std::net::SocketAddr;
+use serde_json::json;
 use tokio::sync::broadcast::Sender;
 
 use domain::{Group, GroupId, PlayerId};
 
+use crate::errors;
 use crate::state::ServerState;
-use crate::events::{to_player_from, to_group, GlobalEvent};
+use crate::events::{to_group, to_player, to_player_from, GlobalEvent};
 use crate::handlers::util::ci_eq;
+
+/// The leader is the oldest member: the creator, then the next one when they leave.
+fn is_leader(group: &Group, name: &str) -> bool {
+    group.members.first().is_some_and(|id| ci_eq(&id.0, name))
+}
 
 pub(crate) fn handle_group_create(
     addr: SocketAddr,
     state: &mut ServerState,
-    tx: &Sender<GlobalEvent>,
 ) -> String {
-    if let Some(player) = state.players.get(&addr) {
-        if player.group.is_some() {
-            return "S: ERR you_already_have_a_group\n".to_string();
-        }
-        let username = player.username.clone();
-        let player_id = player.id.clone();
-
-        state.group_counter += 1;
-        let gid = GroupId(format!("group_{}", state.group_counter));
-        let group = Group {
-            id: gid.clone(),
-            members: vec![player_id],
-        };
-        state.groups.insert(gid.clone(), group);
-        if let Some(p) = state.players.get_mut(&addr) {
-            p.group = Some(gid.clone());
-        } else {
-            return "S: ERR utilize_connect_first\n".to_string();
-        }
-
-        to_group(
-            tx,
-            Some(addr),
-            format!("S: EVT GROUP CREATED {}\n", username),
-            gid.clone(),
-        );
-        "S: OK group_created\n".to_string()
-    } else {
-        "S: ERR utilize_connect_first\n".to_string()
+    let Some(player) = state.players.get_mut(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
+    };
+    if player.group.is_some() {
+        return errors::ALREADY_IN_GROUP.to_string();
     }
+    state.group_counter += 1;
+    let gid = GroupId(format!("group_{}", state.group_counter));
+    player.group = Some(gid.clone());
+    let group = Group {
+        id: gid.clone(),
+        members: vec![player.id.clone()],
+    };
+    state.groups.insert(gid.clone(), group);
+    format!("OK group={}\n", gid.0)
 }
 
 pub(crate) fn handle_group_invite(
@@ -52,98 +43,112 @@ pub(crate) fn handle_group_invite(
     state: &mut ServerState,
     tx: &Sender<GlobalEvent>,
 ) -> String {
-    // Check that the inviter has a group
-    let (gid, inviter_name) = if let Some(player) = state.players.get(&addr) {
-        match &player.group {
-            Some(g) => (g.clone(), player.username.clone()),
-            None => return "S: ERR you_have_no_group\n".to_string(),
-        }
-    } else {
-        return "S: ERR utilize_connect_first\n".to_string();
+    let Some(player) = state.players.get(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
     };
+    let Some(gid) = player.group.clone() else {
+        return errors::NOT_IN_GROUP.to_string();
+    };
+    // Invitations name the leader: it is what the guest sends back with GROUP JOIN.
+    let leader = state
+        .groups
+        .get(&gid)
+        .and_then(|group| group.members.first())
+        .map(|id| id.0.clone())
+        .unwrap_or_else(|| player.username.clone());
 
-    // Find the target player by username
-    let target_addr = state
+    let guest = state
         .players
-        .iter()
-        .find(|(_, p)| ci_eq(&p.username, &target))
-        .map(|(a, _)| *a);
-
-    let Some(target_addr) = target_addr else {
-        return "S: ERR player_not_found\n".to_string();
+        .iter_mut()
+        .find(|(_, p)| ci_eq(&p.username, &target));
+    let Some((&guest_addr, guest)) = guest else {
+        return errors::PLAYER_NOT_FOUND.to_string();
     };
-
-    if target_addr == addr {
-        return "S: ERR cannot_invite_yourself\n".to_string();
+    if guest_addr == addr {
+        return errors::CANNOT_INVITE_SELF.to_string();
     }
-
-    // Check that the target doesn't already have a group
-    if let Some(target_player) = state.players.get(&target_addr) {
-        if target_player.group.is_some() {
-            return "S: ERR player_already_in_group\n".to_string();
-        }
+    if guest.group.is_some() {
+        return errors::PLAYER_ALREADY_IN_GROUP.to_string();
     }
-
-    // Add pending group invitation
-    let Some(target_player) = state.players.get(&target_addr) else {
-        return "S: ERR player_not_found\n".to_string();
-    };
-    let target_username = target_player.username.clone();
-    if let Some(target_player_mut) = state.players.get_mut(&target_addr) {
-        target_player_mut.pending_group_invite = Some(gid.clone());
-    } else {
-        return "S: ERR player_not_found\n".to_string();
-    }
+    guest.pending_group_invite = Some(gid);
+    let guest_name = guest.username.clone();
 
     to_player_from(
         tx,
         addr,
-        format!("S: EVT GROUP INVITED {} invited you to join their group (type 'group accept' to join)\n", inviter_name),
-        target_addr,
+        format!("EVT GROUP INVITE {}\n", leader),
+        guest_addr,
     );
-    format!("S: OK you invited {}\n", target_username)
+    format!("OK\nEVT GROUP INVITE_SENT {}\n", guest_name)
 }
 
+/// `GROUP JOIN <leader>`: accepts the invitation to this leader's group.
+pub(crate) fn handle_group_join(
+    addr: SocketAddr,
+    leader: String,
+    state: &mut ServerState,
+    tx: &Sender<GlobalEvent>,
+) -> String {
+    let Some(player) = state.players.get(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
+    };
+    if player.group.is_some() {
+        return errors::ALREADY_IN_GROUP.to_string();
+    }
+    let Some(gid) = state
+        .groups
+        .values()
+        .find(|group| is_leader(group, &leader))
+        .map(|group| group.id.clone())
+    else {
+        return errors::GROUP_NOT_FOUND.to_string();
+    };
+    if player.pending_group_invite.as_ref() != Some(&gid) {
+        return errors::NOT_INVITED.to_string();
+    }
+    join_invited_group(addr, state, tx)
+}
+
+/// `GROUP ACCEPT` (extension): joins the group of the last invitation.
 pub(crate) fn handle_group_accept(
     addr: SocketAddr,
     state: &mut ServerState,
     tx: &Sender<GlobalEvent>,
 ) -> String {
-    let (pending_gid, username, pid) = if let Some(player) = state.players.get(&addr) {
-        if player.group.is_some() {
-            return "S: ERR you_already_have_a_group\n".to_string();
-        }
-        match &player.pending_group_invite {
-            Some(g) => (g.clone(), player.username.clone(), player.id.clone()),
-            None => return "S: ERR no_pending_invite\n".to_string(),
-        }
-    } else {
-        return "S: ERR utilize_connect_first\n".to_string();
+    let Some(player) = state.players.get(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
     };
-
-    // Check if the group still exists
-    if let Some(group) = state.groups.get_mut(&pending_gid) {
-        group.members.push(pid);
-        if let Some(p) = state.players.get_mut(&addr) {
-            p.group = Some(pending_gid.clone());
-            p.pending_group_invite = None;
-        } else {
-            return "S: ERR utilize_connect_first\n".to_string();
-        }
-
-        to_group(
-            tx,
-            Some(addr),
-            format!("S: EVT GROUP JOIN {}\n", username),
-            pending_gid,
-        );
-        "S: OK you_joined_the_group\n".to_string()
-    } else {
-        if let Some(p) = state.players.get_mut(&addr) {
-            p.pending_group_invite = None;
-        }
-        "S: ERR group_no_longer_exists\n".to_string()
+    if player.group.is_some() {
+        return errors::ALREADY_IN_GROUP.to_string();
     }
+    join_invited_group(addr, state, tx)
+}
+
+/// Adds the player to the group they were invited to and tells its members.
+fn join_invited_group(
+    addr: SocketAddr,
+    state: &mut ServerState,
+    tx: &Sender<GlobalEvent>,
+) -> String {
+    let Some(player) = state.players.get_mut(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
+    };
+    let Some(gid) = player.pending_group_invite.take() else {
+        return errors::NOT_INVITED.to_string();
+    };
+    let Some(group) = state.groups.get_mut(&gid) else {
+        return errors::GROUP_NOT_FOUND.to_string();
+    };
+    group.members.push(player.id.clone());
+    player.group = Some(gid.clone());
+
+    to_group(
+        tx,
+        Some(addr),
+        format!("EVT GROUP JOIN {}\n", player.username),
+        gid.clone(),
+    );
+    format!("OK group={}\n", gid.0)
 }
 
 pub(crate) fn handle_group_leave(
@@ -151,83 +156,66 @@ pub(crate) fn handle_group_leave(
     state: &mut ServerState,
     tx: &Sender<GlobalEvent>,
 ) -> String {
-    let (gid, username) = if let Some(player) = state.players.get(&addr) {
-        match &player.group {
-            Some(g) => (g.clone(), player.username.clone()),
-            None => return "S: ERR you_have_no_group\n".to_string(),
+    let Some(player) = state.players.get_mut(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
+    };
+    let Some(gid) = player.group.take() else {
+        return errors::NOT_IN_GROUP.to_string();
+    };
+    let username = player.username.clone();
+    remove_group_member(&gid, &username, state, tx);
+    format!("OK\nEVT GROUP LEAVE {}\n", username)
+}
+
+/// Removes `username` from a group and tells the members who stay. Used by `GROUP LEAVE`
+/// and when a player disconnects.
+pub(crate) fn remove_group_member(
+    gid: &GroupId,
+    username: &str,
+    state: &mut ServerState,
+    tx: &Sender<GlobalEvent>,
+) {
+    let remaining: Vec<PlayerId> = match state.groups.get_mut(gid) {
+        Some(group) => {
+            group.members.retain(|id| id.0 != username);
+            group.members.clone()
         }
-    } else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        None => Vec::new(),
     };
-
-    let player_id = PlayerId(username.clone());
-
-    // Remove from group
-    if let Some(player) = state.players.get_mut(&addr) {
-        player.group = None;
-    } else {
-        return "S: ERR utilize_connect_first\n".to_string();
-    }
-
-    let disband = if let Some(group) = state.groups.get_mut(&gid) {
-        group.members.retain(|m| m != &player_id);
-        group.members.len() <= 1
-    } else {
-        true
-    };
-
+    // A group of one is disbanded: its last member leaves it too.
+    let disband = remaining.len() <= 1;
     if disband {
-        // If 1 or 0 members remain, disband the group
-        if let Some(group) = state.groups.remove(&gid) {
-            for member_id in &group.members {
-                // Remove group_id from the last remaining member
-                if let Some((_, p)) = state.players.iter_mut().find(|(_, p)| &p.id == member_id) {
-                    p.group = None;
-                }
-            }
+        state.groups.remove(gid);
+    }
+    // Sent to each member directly: after a disband nobody is in the group any more.
+    for (&member_addr, member) in state.players.iter_mut() {
+        if !remaining.contains(&member.id) {
+            continue;
         }
-        to_group(
-            tx,
-            Some(addr),
-            format!("S: EVT GROUP DISBAND {} left, group disbanded\n", username),
-            gid.clone(),
-        );
-        "S: OK group_disbanded\n".to_string()
-    } else {
-        to_group(
-            tx,
-            Some(addr),
-            format!("S: EVT GROUP LEAVE {}\n", username),
-            gid,
-        );
-        "S: OK you_left_the_group\n".to_string()
+        to_player(tx, format!("EVT GROUP LEAVE {}\n", username), member_addr);
+        if disband {
+            member.group = None;
+            to_player(
+                tx,
+                format!("EVT GROUP DISBAND {} left, group disbanded\n", username),
+                member_addr,
+            );
+        }
     }
 }
 
+/// `GROUP` (extension): the player's group and its members.
 pub(crate) fn handle_group_info(addr: SocketAddr, state: &ServerState) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
-    match &player.group {
-        None => "S: OK No group\n".to_string(),
-        Some(gid) => {
-            if let Some(group) = state.groups.get(gid) {
-                let members: Vec<String> = group
-                    .members
-                    .iter()
-                    .map(|pid| {
-                        state
-                            .players
-                            .values()
-                            .find(|p| &p.id == pid)
-                            .map(|p| p.username.clone())
-                            .unwrap_or_else(|| pid.0.clone())
-                    })
-                    .collect();
-                format!("S: OK Group members: [{}]\n", members.join(", "))
-            } else {
-                "S: OK No group\n".to_string()
-            }
-        }
-    }
+    let group = player.group.as_ref().and_then(|gid| state.groups.get(gid));
+    let members: Vec<&str> = group
+        .map(|group| group.members.iter().map(|id| id.0.as_str()).collect())
+        .unwrap_or_default();
+    let reply = json!({
+        "group": group.map(|group| group.id.0.as_str()),
+        "members": members,
+    });
+    format!("OK {}\n", reply)
 }

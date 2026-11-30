@@ -21,10 +21,10 @@ const RECONNECT_INTERVAL: f32 = 1.5;
 
 // Messages produced by the network thread itself (they are not sent by the server).
 const MSG_CONNECTED: &str = "Network system initialized.";
-const MSG_UNREACHABLE: &str = "S: ERR Unable to reach the server.";
-const MSG_LOST: &str = "S: ERR Connection lost with the server.";
+pub const MSG_UNREACHABLE: &str = "ERR 900 CONNECTION_FAILED";
+const MSG_LOST: &str = "ERR 901 SEND_FAILED";
 /// The connection was closed after the server said goodbye (normal QUIT).
-const MSG_CLOSED: &str = "S: INFO Connection closed.";
+const MSG_CLOSED: &str = "INFO Connection closed.";
 
 #[derive(Event)]
 pub struct ServerMessageEvent(pub String);
@@ -105,14 +105,14 @@ fn spawn_connection(commands: &mut Commands) {
                     line.clear();
                     match buf_reader.read_line(&mut line).await {
                         Ok(0) | Err(_) => {
-                            // After "OK goodbye" the close is expected; otherwise it is an error.
+                            // After "OK bye" the close is expected; otherwise it is an error.
                             let msg = if said_goodbye { MSG_CLOSED } else { MSG_LOST };
                             let _ = tx_to_bevy.send(msg.to_string());
                             break;
                         }
                         Ok(_) => {
                             let text = line.trim().to_string();
-                            if text == "S: OK goodbye" {
+                            if text == "OK bye" {
                                 said_goodbye = true;
                             }
                             let _ = tx_to_bevy.send(text);
@@ -169,11 +169,11 @@ fn read_network_messages(
 }
 
 fn should_print_network_line(message: &str) -> bool {
-    !(message.starts_with("S: EVT ROOM POS ")
-        || message.starts_with("S: EVT ROOM PRESENCE ROSTER "))
+    !(message.starts_with("EVT ROOM POS ")
+        || message.starts_with("EVT ROOM PRESENCE ROSTER "))
 }
 
-/// QUIT (`S: OK goodbye`) or a dropped connection while playing: back to the login screen.
+/// QUIT (`OK bye`) or a dropped connection while playing: back to the login screen.
 fn return_to_login_on_disconnect(
     mut events: EventReader<ServerMessageEvent>,
     state: Res<State<AppState>>,
@@ -185,7 +185,7 @@ fn return_to_login_on_disconnect(
             continue;
         }
         let msg = ev.0.as_str();
-        if msg == "S: OK goodbye" {
+        if msg == "OK bye" {
             login.error_msg = None;
         } else if msg == MSG_LOST {
             login.error_msg = Some("Connection lost with the server.".to_string());

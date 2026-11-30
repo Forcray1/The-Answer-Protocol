@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 
 use domain::{Armor, Equipement, ItemBucket, ItemId, Weapon, WeaponType};
 
+use crate::errors;
 use crate::state::ServerState;
 use crate::world::{Item as CatalogItem, WorldData};
 use crate::handlers::player_events::{get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event};
@@ -55,17 +56,17 @@ pub(crate) fn handle_equip(
     world: &WorldData,
 ) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     let Some(item) = world.find_item(&cible) else {
-        return "S: ERR Unknown item.\n".to_string();
+        return errors::ITEM_NOT_IN_INVENTORY.to_string();
     };
     if !player.inventory.contains(&item.id) {
-        return "S: ERR You don't have this item.\n".to_string();
+        return errors::ITEM_NOT_IN_INVENTORY.to_string();
     }
     let slot = match &item.slot {
         Some(s) => s.clone(),
-        None => return "S: ERR This item cannot be equipped.\n".to_string(),
+        None => return errors::ITEM_NOT_EQUIPPABLE.to_string(),
     };
 
     if slot == "medaillon" {
@@ -74,9 +75,9 @@ pub(crate) fn handle_equip(
         player.inventory.remove_one(&item.id);
         let msg = if let Some(old) = old_id {
             player.inventory.add(old, ItemBucket::Item);
-            format!("S: OK Swapped medaillon for {}.\n", item.name)
+            format!("OK Swapped medaillon for {}.\n", item.name)
         } else {
-            format!("S: OK You equipped {} in slot [medaillon].\n", item.name)
+            format!("OK You equipped {} in slot [medaillon].\n", item.name)
         };
         return format!(
             "{}{}{}{}",
@@ -95,7 +96,7 @@ pub(crate) fn handle_equip(
         }
         player.inventory.remove_one(&item.id);
         format!(
-            "S: OK You equipped {} in slot [{}].\n{}{}{}",
+            "OK You equipped {} in slot [{}].\n{}{}{}",
             item.name,
             slot,
             get_inv_data_event(player, world),
@@ -110,7 +111,7 @@ pub(crate) fn handle_equip(
         }
         player.inventory.remove_one(&item.id);
         format!(
-            "S: OK You equipped {} in slot [{}].\n{}{}{}",
+            "OK You equipped {} in slot [{}].\n{}{}{}",
             item.name,
             slot,
             get_inv_data_event(player, world),
@@ -118,7 +119,7 @@ pub(crate) fn handle_equip(
             get_char_stats_event_with_world(player, world)
         )
     } else {
-        "S: ERR This item cannot be equipped.\n".to_string()
+        errors::ITEM_NOT_EQUIPPABLE.to_string()
     }
 }
 
@@ -129,7 +130,7 @@ pub(crate) fn handle_unequip(
     world: &WorldData,
 ) -> String {
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     // Medaillon unequip: it goes back to the inventory.
     if let Some(mid) = player.equipped_medaillon_id.clone() {
@@ -137,7 +138,7 @@ pub(crate) fn handle_unequip(
             player.equipped_medaillon_id = None;
             player.inventory.add(mid, ItemBucket::Item);
             return format!(
-                "S: OK You unequipped the medaillon.\n{}{}{}",
+                "OK You unequipped the medaillon.\n{}{}{}",
                 get_inv_data_event(player, world),
                 get_equip_data_event(player, world),
                 get_char_stats_event_with_world(player, world)
@@ -151,7 +152,7 @@ pub(crate) fn handle_unequip(
         .into_iter()
         .find(|(_, id, name)| ci_eq(id.as_str(), &cible) || ci_eq(name, &cible));
     let Some((slot, id, name)) = found else {
-        return "S: ERR You are not wearing this item.\n".to_string();
+        return errors::ITEM_NOT_EQUIPPED.to_string();
     };
     if slot == "weapon" {
         player.equipement.weapon = None;
@@ -161,7 +162,7 @@ pub(crate) fn handle_unequip(
         player.inventory.add(id, ItemBucket::Item);
     }
     format!(
-        "S: OK You unequipped {}.\n{}{}{}",
+        "OK You unequipped {}.\n{}{}{}",
         name,
         get_inv_data_event(player, world),
         get_equip_data_event(player, world),

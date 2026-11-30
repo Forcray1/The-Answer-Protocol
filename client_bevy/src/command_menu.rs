@@ -324,11 +324,14 @@ fn run_command(
         MenuCommand::Status => send(context, state, "STATUS"),
         MenuCommand::Who => send(context, state, "WHO"),
         MenuCommand::Inventory => send(context, state, "INVENTORY"),
-        MenuCommand::Quest => send(context, state, "QUEST"),
         MenuCommand::Quests => send(context, state, "QUESTS"),
         MenuCommand::GroupInfo => send(context, state, "GROUP"),
         MenuCommand::GroupCreate => send(context, state, "GROUP CREATE"),
-        MenuCommand::GroupAccept => send(context, state, "GROUP ACCEPT"),
+        // Standard way to accept an invitation: GROUP JOIN <leader>.
+        MenuCommand::GroupAccept => match chat.console.last_inviter.clone() {
+            Some(leader) => send(context, state, &format!("GROUP JOIN {}", leader)),
+            None => state.say("Nobody invited you to a group."),
+        },
         MenuCommand::GroupLeave => send(context, state, "GROUP LEAVE"),
 
         MenuCommand::MoveNorth => request_move("north", context, state, transition_events),
@@ -352,6 +355,12 @@ fn run_command(
         MenuCommand::Talk => match closest_target(context, mobs, false) {
             Some(npc_id) => send(context, state, &format!("TALK {}", npc_id)),
             None => state.say("Nobody to talk to. Walk closer to an NPC."),
+        },
+
+        // QUEST: asks the closest NPC for a quest.
+        MenuCommand::Quest => match closest_target(context, mobs, false) {
+            Some(npc_id) => send(context, state, &format!("QUEST {}", npc_id)),
+            None => state.say("Nobody to ask. Walk closer to a quest giver."),
         },
 
         // ATTACK: the closest enemy. INTERACT is what the E key sends to an enemy: it starts
@@ -435,10 +444,10 @@ pub(crate) fn capture_replies(
         }
         let line = event.0.trim();
         // `EVT` lines are updates for the other windows, not an answer to a command.
-        if line.is_empty() || line.starts_with("S: EVT") {
+        if line.is_empty() || line.starts_with("EVT") {
             continue;
         }
-        state.lines.push(line.strip_prefix("S: ").unwrap_or(line).to_string());
+        state.lines.push(line.to_string());
         if state.lines.len() > MAX_REPLY_LINES {
             state.lines.remove(0);
         }

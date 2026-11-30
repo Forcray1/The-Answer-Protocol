@@ -58,17 +58,13 @@ fn handle_board_quest_event(
     mut bq: ResMut<BoardQuestState>,
 ) {
     for ev in events.read() {
-        // S: OK connected … name=<username> …
-        if let Some(rest) = ev.0.strip_prefix("S: OK connected ") {
-            for part in rest.split_whitespace() {
-                if let Some(name) = part.strip_prefix("name=") {
-                    bq.local_player = name.to_string();
-                }
-            }
+        // EVT SESSION … name=<username> …
+        if let Some(name) = crate::game::session_field(&ev.0, "name") {
+            bq.local_player = name.to_string();
         }
 
-        // S: EVT BOARD_QUESTS <slot1>|<slot2>|…
-        if let Some(rest) = ev.0.strip_prefix("S: EVT BOARD_QUESTS ") {
+        // EVT BOARD_QUESTS <slot1>|<slot2>|…
+        if let Some(rest) = ev.0.strip_prefix("EVT BOARD_QUESTS ") {
             bq.slots.clear();
             bq.my_slot = None;
             for raw in rest.trim().split('|') {

@@ -174,7 +174,7 @@ pub(crate) fn handle_inventory_data(
     mut inv_state: ResMut<InventoryState>,
 ) {
     for ev in events.read() {
-        let Some(data) = ev.0.strip_prefix("S: EVT INV_DATA ") else {
+        let Some(data) = ev.0.strip_prefix("EVT INV_DATA ") else {
             continue;
         };
         let Ok(grid) = grid_query.get_single() else {

@@ -9,14 +9,16 @@ use tokio::sync::Mutex;
 
 use domain::{xp_required_for_level, ItemBucket, ItemId, RoomId};
 
+use crate::errors;
+use crate::input::is_valid_name;
 use crate::state::{Player, ServerState, START_ROOM};
 use crate::world::WorldData;
-use crate::events::{to_room, to_all, GlobalEvent};
+use crate::events::{player_count_event, to_all, to_room, GlobalEvent};
 use crate::logging::log_event;
 use crate::DbPool;
 use crate::handlers::equip::build_equipement;
 use crate::handlers::player_events::{get_char_stats_event_with_world, get_equip_data_event, get_inv_data_event};
-use crate::handlers::wire::{format_exits, presence_roster_line, room_item_roster, room_mob_roster, room_presence_roster};
+use crate::handlers::wire::{presence_roster_line, room_item_roster, room_mob_roster, room_presence_roster};
 
 pub async fn save_player_to_db(pool: &DbPool, player: &Player) {
     // Guest sessions (CONNECT without password) are never persisted.
@@ -75,15 +77,18 @@ pub async fn process_connect(
     tx: &Sender<GlobalEvent>,
     pool: &DbPool,
 ) -> String {
+    if !is_valid_name(&pseudo) {
+        return errors::INVALID_NAME.to_string();
+    }
     let guest = password.trim().is_empty();
 
     {
         let guard = state.lock().await;
         if guard.players.contains_key(&addr) {
-            return "S: ERR you_are_already_connected\n".to_string();
+            return errors::ALREADY_CONNECTED.to_string();
         }
         if guard.players.values().any(|p| p.username == pseudo) {
-            return "S: ERR already_logged_in\n".to_string();
+            return errors::NAME_IN_USE.to_string();
         }
     }
 
@@ -94,7 +99,7 @@ pub async fn process_connect(
             Ok(data) => data,
             Err(e) => {
                 eprintln!("[DB] Player load error: {}", e);
-                return "S: ERR internal_error\n".to_string();
+                return errors::INTERNAL_ERROR.to_string();
             }
         };
 
@@ -103,26 +108,26 @@ pub async fn process_connect(
                 Ok(true) => {}
                 Ok(false) => {
                     log_event("AUTH_FAIL", &pseudo, json!({"ip": addr.to_string()}));
-                    return "S: ERR bad_credentials\n".to_string();
+                    return errors::BAD_CREDENTIALS.to_string();
                 }
                 Err(e) => {
                     eprintln!("[DB] Verification error: {}", e);
-                    return "S: ERR internal_error\n".to_string();
+                    return errors::INTERNAL_ERROR.to_string();
                 }
             }
         } else if let Err(e) = database::register_player(pool, &pseudo, &password).await {
             eprintln!("[DB] Account creation error: {}", e);
-            return "S: ERR internal_error\n".to_string();
+            return errors::INTERNAL_ERROR.to_string();
         }
         loaded
     };
 
     let mut guard = state.lock().await;
     if guard.players.contains_key(&addr) {
-        return "S: ERR you_are_already_connected\n".to_string();
+        return errors::ALREADY_CONNECTED.to_string();
     }
     if guard.players.values().any(|p| p.username == pseudo) {
-        return "S: ERR already_logged_in\n".to_string();
+        return errors::NAME_IN_USE.to_string();
     }
 
     if let Some(data) = loaded {
@@ -178,7 +183,7 @@ pub async fn process_connect(
         guard.players.insert(addr, player);
 
         let Some(p) = guard.players.get(&addr) else {
-            return "S: ERR internal_error\n".to_string();
+            return errors::INTERNAL_ERROR.to_string();
         };
         log_event(
             "CONNECT",
@@ -186,13 +191,13 @@ pub async fn process_connect(
             json!({"ip": addr.to_string(), "type": "returning"}),
         );
         announce_arrival(tx, addr, &pseudo, "is back!", &enter_room, &skin, px, py);
-        let exits = format_exits(world, &enter_room);
+        to_all(tx, None, player_count_event(guard.players.len()));
         let pos_str = saved_pos
             .map(|(x, y)| format!(" pos={},{}", x as i64, y as i64))
             .unwrap_or_default();
         return format!(
-            "S: OK connected skin={} name={} room={}{}{}\n{}{}{}\nS: EVT PLAYER_STATS {} {} {} {} {}\nS: EVT GOLD {}\nS: EVT STAT_POINTS {}\n{}{}{}\n",
-            skin, pseudo, enter_room, exits, pos_str,
+            "OK connected\nEVT SESSION skin={} name={} room={}{}\n{}{}{}EVT PLAYER_STATS {} {} {} {} {}\nEVT GOLD {}\nEVT STAT_POINTS {}\n{}{}{}",
+            skin, pseudo, enter_room, pos_str,
             room_presence_roster(addr, &guard, &enter_room),
             room_mob_roster(&enter_room, &guard, world),
             room_item_roster(addr, &enter_room, &guard, world),
@@ -201,7 +206,8 @@ pub async fn process_connect(
             get_inv_data_event(p, world),
             get_equip_data_event(p, world),
             get_char_stats_event_with_world(p, world),
-        );    }
+        );
+    }
 
     guard.add_player(addr, pseudo.clone());
     if guest {
@@ -210,7 +216,7 @@ pub async fn process_connect(
         }
     }
     let Some(player) = guard.players.get(&addr) else {
-        return "S: ERR internal_error\n".to_string();
+        return errors::INTERNAL_ERROR.to_string();
     };
     let skin = player.skin.clone();
     let enter_room = player.current_room.clone();
@@ -222,14 +228,13 @@ pub async fn process_connect(
     );
     let (px, py) = (player.pos_x as i64, player.pos_y as i64);
     announce_arrival(tx, addr, &pseudo, "just connected!", &enter_room, &skin, px, py);
-    let exits = format_exits(world, &enter_room);
+    to_all(tx, None, player_count_event(guard.players.len()));
     let pos_str = format!(" pos={},{}", px, py);
     format!(
-        "S: OK connected skin={} name={} room={}{}{}\n{}{}{}\nS: EVT PLAYER_STATS {} {} {} {} {}\nS: EVT GOLD {}\n",
+        "OK connected\nEVT SESSION skin={} name={} room={}{}\n{}{}{}EVT PLAYER_STATS {} {} {} {} {}\nEVT GOLD {}\n",
         skin,
         pseudo,
         enter_room,
-        exits,
         pos_str,
         room_presence_roster(addr, &guard, &enter_room),
         room_mob_roster(&enter_room, &guard, world),
@@ -258,12 +263,12 @@ pub(crate) fn announce_arrival(
     to_all(
         tx,
         Some(addr),
-        format!("S: EVT GLOBAL CHAT Server {} {}\n", pseudo, chat),
+        format!("EVT GLOBAL CHAT Server {} {}\n", pseudo, chat),
     );
     to_room(
         tx,
         Some(addr),
-        format!("S: EVT ROOM PRESENCE ENTER {}\n", pseudo),
+        format!("EVT ROOM PRESENCE ENTER {}\n", pseudo),
         room.clone(),
     );
     to_room(

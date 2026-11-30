@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;
 
+use crate::errors;
 use crate::state::{Player, ServerState};
 use crate::world::{Npc, WorldData};
 use crate::events::{to_player, GlobalEvent};
@@ -25,24 +26,24 @@ pub(crate) fn handle_buy(
         .find(|n| ci_eq(n.id.as_str(), &npc_id) || ci_eq(&n.name, &npc_id));
     let npc = match npc {
         Some(n) => n.clone(),
-        None => return "S: ERR npc_not_found\n".to_string(),
+        None => return errors::NPC_NOT_FOUND.to_string(),
     };
     if npc.shop.is_empty() {
-        return "S: ERR npc_has_no_shop\n".to_string();
+        return errors::NPC_HAS_NO_SHOP.to_string();
     }
     let shop_entry = npc.shop.iter().find(|si| si.item_id.as_str() == item_id);
     let shop_entry = match shop_entry {
         Some(e) => e.clone(),
-        None => return "S: ERR item_not_in_shop\n".to_string(),
+        None => return errors::ITEM_NOT_FOUND.to_string(),
     };
     let item_def = match world.world.items.iter().find(|i| i.id.as_str() == item_id) {
         Some(i) => i.clone(),
-        None => return "S: ERR item_unknown\n".to_string(),
+        None => return errors::ITEM_NOT_FOUND.to_string(),
     };
 
     // ── 2. Check player state ────────────────────────────────────────────
     let Some(player) = state.players.get_mut(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
     // One-per-player limit for non-consumables
     if !item_def.consumable {
@@ -53,11 +54,11 @@ pub(crate) fn handle_buy(
             .any(|(_, id, _)| id.as_str() == item_id)
             || player.equipped_medaillon_id.as_ref() == Some(&shop_entry.item_id);
         if player.inventory.contains(&shop_entry.item_id) || already_equipped {
-            return "S: ERR already_owned\n".to_string();
+            return errors::ALREADY_OWNED.to_string();
         }
     }
     if player.money < shop_entry.price as i32 {
-        return "S: ERR not_enough_gold\n".to_string();
+        return errors::NOT_ENOUGH_GOLD.to_string();
     }
 
     // ── 3. Process the purchase ──────────────────────────────────────────
@@ -70,7 +71,7 @@ pub(crate) fn handle_buy(
     // Send inventory + stats refresh
     let inv_evt = get_inv_data_event(player, world);
     let stats_evt = player_stats_event(player);
-    let gold_evt = format!("S: EVT GOLD {}\n", gold_left);
+    let gold_evt = format!("EVT GOLD {}\n", gold_left);
 
     // Refresh the shop listing so can_buy flags update
     let shop_evt = shop_event(&npc.id.to_string(), gold_left, &npc, player, world);
@@ -82,7 +83,7 @@ pub(crate) fn handle_buy(
     );
 
     format!(
-        "S: OK Bought {} for {} gold. ({} gold left)\n",
+        "OK Bought {} for {} gold. ({} gold left)\n",
         item_name, shop_entry.price, gold_left
     )
 }
@@ -126,5 +127,5 @@ pub(crate) fn shop_event(
             ))
         })
         .collect();
-    format!("S: EVT SHOP {} {} {}\n", npc_key, money, entries.join("|"))
+    format!("EVT SHOP {} {} {}\n", npc_key, money, entries.join("|"))
 }

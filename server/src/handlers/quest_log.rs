@@ -2,12 +2,15 @@
 
 use std::net::SocketAddr;
 use serde_json::json;
+use tokio::sync::broadcast::Sender;
 
 use domain::quest::QuestProgress;
 
+use crate::errors;
 use crate::state::ServerState;
 use crate::world::WorldData;
-use crate::handlers::quest_core::{group_item_ids, quest_progress_for};
+use crate::events::GlobalEvent;
+use crate::handlers::quest_core::{group_item_ids, quest_progress_for, start_quest};
 use crate::handlers::util::ci_eq;
 
 /// Human-readable objective of a quest (English). `prog` is the player's progress,
@@ -205,9 +208,9 @@ fn quest_log_entries(
 
 fn format_quest_data(entries: &[String]) -> String {
     if entries.is_empty() {
-        "S: EVT QUEST_DATA empty\n".to_string()
+        "EVT QUEST_DATA empty\n".to_string()
     } else {
-        format!("S: EVT QUEST_DATA {}\n", entries.join("|"))
+        format!("EVT QUEST_DATA {}\n", entries.join("|"))
     }
 }
 
@@ -220,74 +223,120 @@ pub(crate) fn quest_data_event(
     format_quest_data(&quest_log_entries(player, state, world))
 }
 
-/// `QUEST <id or name>`: details and status of one quest.
-/// RFC 42TAP: OK { "id": ..., "name": ..., "status": ..., ... } or ERR unknown_quest.
-pub(crate) fn handle_quest(addr: SocketAddr, query: String, state: &ServerState, world: &WorldData) -> String {
-    let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
-    };
-    let normalized_query = query.trim();
-    let quest_opt = if normalized_query.is_empty() {
-        player
-            .quest_progress
-            .first()
-            .and_then(|progress| world.world.quests.iter().find(|q| q.id == progress.quest_id))
-    } else {
-        world
-            .world
-            .quests
-            .iter()
-            .find(|q| ci_eq(q.id.as_str(), normalized_query) || ci_eq(&q.name, normalized_query))
-    };
-    let Some(q) = quest_opt else {
-        return if normalized_query.is_empty() {
-            "S: ERR no_active_quest\n".to_string()
-        } else {
-            "S: ERR unknown_quest\n".to_string()
-        };
-    };
-
-    let prog = quest_progress_for(player, &q.id);
-    let (status, stage) = if player.completed_quests.contains(&q.id) {
-        ("completed", "completed".to_string())
-    } else if let Some(p) = prog {
-        ("active", p.stage.to_wire())
-    } else {
-        ("not_started", "notstarted".to_string())
-    };
-    let objective = if status == "completed" {
-        "Completed".to_string()
-    } else {
-        quest_objective_text(q, prog, world)
-    };
-    let progress = if status == "completed" {
-        String::new()
-    } else {
-        delivery_progress(q, player, world)
-    };
-    let reward_items: Vec<String> = q.reward_items.iter().map(|i| i.to_string()).collect();
-
-    let reply = json!({
-        "id": q.id.as_str(),
-        "name": q.name,
-        "description": q.description,
-        "status": status,
-        "stage": stage,
-        "objective": objective,
-        "progress": progress,
-        "giver": q.giver_id.as_ref().map(|g| g.to_string()),
-        "reward_exp": q.reward_exp,
-        "reward_gold": q.reward_gold,
-        "reward_items": reward_items,
-        "reward_item": q.reward_item.as_ref().map(|i| i.to_string()),
-    });
-    format!("S: OK {}\n", reply)
+/// Reward of a quest as one short text ("bone_armor, 200 gold, 50 EXP").
+fn reward_text(q: &crate::world::Quest) -> String {
+    let mut rewards: Vec<String> = Vec::new();
+    if let Some(item) = &q.reward_item {
+        rewards.push(item.to_string());
+    }
+    for (id, n) in group_item_ids(&q.reward_items) {
+        rewards.push(if n > 1 { format!("{}x {}", n, id) } else { id.to_string() });
+    }
+    if let Some(gold) = q.reward_gold {
+        rewards.push(format!("{} gold", gold));
+    }
+    if let Some(exp) = q.reward_exp {
+        rewards.push(format!("{} EXP", exp));
+    }
+    rewards.join(", ")
 }
 
+/// `QUEST <npc>`: asks a quest-giver of the room for a quest and accepts it.
+/// The first quest not started yet is offered (`available`); otherwise the one in progress
+/// is described again (`active`).
+pub(crate) fn handle_quest(
+    addr: SocketAddr,
+    npc_name: String,
+    state: &mut ServerState,
+    world: &WorldData,
+    tx: &Sender<GlobalEvent>,
+) -> String {
+    let Some(player) = state.players.get_mut(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
+    };
+    let npc = state
+        .room_npcs
+        .get(&player.current_room)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| world.npc_by_id(id))
+        .find(|npc| ci_eq(npc.id.as_str(), &npc_name) || ci_eq(&npc.name, &npc_name));
+    let Some(npc) = npc else {
+        return errors::NPC_NOT_FOUND.to_string();
+    };
+
+    let open_quests: Vec<&crate::world::Quest> = world
+        .world
+        .quests
+        .iter()
+        .filter(|q| q.giver_id.as_ref() == Some(&npc.id) && !player.completed_quests.contains(&q.id))
+        .collect();
+    let new_quest = open_quests
+        .iter()
+        .find(|q| quest_progress_for(player, &q.id).is_none());
+    let (quest, status) = match (new_quest, open_quests.first()) {
+        (Some(quest), _) => (*quest, "available"),
+        (None, Some(quest)) => (*quest, "active"),
+        (None, None) => return errors::NO_QUEST_AVAILABLE.to_string(),
+    };
+    if status == "available" {
+        start_quest(addr, quest, player, tx);
+    }
+
+    let prog = quest_progress_for(player, &quest.id);
+    let reply = json!({
+        "quest_id": quest.id.as_str(),
+        "name": quest.name,
+        "description": quest.description,
+        "objective": quest_objective_text(quest, prog, world),
+        "reward": reward_text(quest),
+        "status": status,
+    });
+    format!("OK {}\n", reply)
+}
+
+/// `QUESTS`: every active, then completed, quest of the player.
 pub(crate) fn handle_quests(addr: SocketAddr, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
-        return "S: ERR utilize_connect_first\n".to_string();
+        return errors::NOT_CONNECTED.to_string();
     };
-    let entries = quest_log_entries(player, state, world);
-    format!("S: OK quests={}\n{}", entries.len(), format_quest_data(&entries))
+    let quest_by_id = |id: &domain::QuestId| world.world.quests.iter().find(|q| &q.id == id);
+
+    let mut quests: Vec<serde_json::Value> = Vec::new();
+    for prog in &player.quest_progress {
+        let Some(q) = quest_by_id(&prog.quest_id) else {
+            continue;
+        };
+        let mut progress = quest_progress_label(q, prog, player);
+        if progress.is_empty() {
+            // Nothing to count: show the current stage.
+            let current = prog.stage.stage_num().unwrap_or(1);
+            progress = format!("{}/{}", current.saturating_sub(1), q.stages.len().max(1));
+        }
+        quests.push(json!({
+            "quest_id": q.id.as_str(),
+            "name": q.name,
+            "objective": quest_objective_text(q, Some(prog), world),
+            "status": "active",
+            "progress": progress,
+        }));
+    }
+    if let Some(slot) = state.board_quests.player_slot(&player.username) {
+        quests.push(json!({
+            "quest_id": format!("board_quest_{}", slot.slot_id + 1),
+            "name": "Board Quest",
+            "objective": format!("Defeat {} {}", slot.kill_count, slot.mob_name),
+            "status": "active",
+            "progress": format!("{}/{}", slot.kills_done, slot.kill_count),
+        }));
+    }
+    for id in &player.completed_quests {
+        quests.push(json!({
+            "quest_id": id.as_str(),
+            "name": quest_by_id(id).map(|q| q.name.as_str()),
+            "status": "completed",
+        }));
+    }
+
+    format!("OK {}\n{}", json!(quests), quest_data_event(player, state, world))
 }

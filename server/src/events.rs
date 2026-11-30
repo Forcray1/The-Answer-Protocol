@@ -82,3 +82,8 @@ pub fn to_group(
 pub fn to_all(tx: &Sender<GlobalEvent>, sender: Option<SocketAddr>, message: String) {
     let _ = tx.send(GlobalEvent::new(sender, message));
 }
+
+/// `EVT STATS players=<count>`: how many players are on the server.
+pub fn player_count_event(count: usize) -> String {
+    format!("EVT STATS players={}\n", count)
+}
