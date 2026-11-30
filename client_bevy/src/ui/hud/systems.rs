@@ -66,8 +66,8 @@ pub(crate) fn handle_player_stats(
     for ev in events.read() {
         if let Some(data) = ev.0.strip_prefix("EVT PLAYER_STATS ") {
             let parts: Vec<&str> = data.split_whitespace().collect();
-            if parts.len() >= 5 {
-                if let (Ok(hp), Ok(max_hp), Ok(xp), Ok(max_xp), Ok(lvl)) = (
+            if parts.len() >= 5
+                && let (Ok(hp), Ok(max_hp), Ok(xp), Ok(max_xp), Ok(lvl)) = (
                     parts[0].parse::<i32>(),
                     parts[1].parse::<i32>(),
                     parts[2].parse::<i32>(),
@@ -104,7 +104,6 @@ pub(crate) fn handle_player_stats(
                         text.sections[0].value = format!("Lvl {}  {}/{}", lvl, xp, max_xp);
                     }
                 }
-            }
         }
     }
 }

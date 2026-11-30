@@ -56,10 +56,7 @@ impl QuestTracker {
 
 /// Fired every time a quest changes stage.
 #[derive(Event)]
-pub struct QuestUpdatedEvent {
-    pub quest_id: String,
-    pub stage: QuestStage,
-}
+pub struct QuestUpdatedEvent;
 
 // Systems
 
@@ -95,11 +92,8 @@ fn handle_quest_update_events(
             .unwrap_or(0);
 
         let stage = QuestStage::from_wire(stage_str);
-        tracker.upsert(quest_id, stage.clone(), counter);
-        quest_updated.send(QuestUpdatedEvent {
-            quest_id: quest_id.to_string(),
-            stage,
-        });
+        tracker.upsert(quest_id, stage, counter);
+        quest_updated.send(QuestUpdatedEvent);
     }
 }
 

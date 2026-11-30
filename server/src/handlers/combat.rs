@@ -167,25 +167,12 @@ pub(crate) fn handle_stunned_turn(
     let monster_damage = npc.damage.unwrap_or(5);
     let final_monster_damage = damage_after_defense(monster_damage, player_armor);
 
-    let (player_dead, player_hp) = if let Some(player) = state.players.get_mut(&addr) {
-        if player.stunned_turns > 0 {
-            player.stunned_turns -= 1;
-        }
-        player.hp -= final_monster_damage;
-        if player.hp <= 0 {
-            (true, player.hp)
-        } else {
-            (false, player.hp)
-        }
-    } else {
-        return None;
-    };
-
-    let stat_str = if let Some(player) = state.players.get(&addr) {
-        player_stats_event(player)
-    } else {
-        String::new()
-    };
+    let player = state.players.get_mut(&addr)?;
+    player.stunned_turns = player.stunned_turns.saturating_sub(1);
+    player.hp -= final_monster_damage;
+    let player_hp = player.hp;
+    let player_dead = player_hp <= 0;
+    let stat_str = player_stats_event(player);
 
     if player_dead {
         let final_stats = kill_player(addr, &player_name, &monster_name, state, tx);

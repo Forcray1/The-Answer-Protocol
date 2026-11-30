@@ -44,8 +44,6 @@ pub struct ShopEntry {
     pub item_id: String,
     pub name: String,
     pub price: u32,
-    /// Sprite path (without `.png`).
-    pub sprite: String,
     /// True if the player can buy this item right now.
     pub can_buy: bool,
 }
@@ -221,13 +219,12 @@ fn handle_shop_events(
                     let item_id = it.next()?.to_string();
                     let name = it.next()?.to_string();
                     let price = it.next()?.parse::<u32>().ok()?;
-                    let sprite = it.next()?.to_string();
+                    let _sprite = it.next()?;
                     let can_buy = it.next().map(|s| s.trim() == "1").unwrap_or(true);
                     Some(ShopEntry {
                         item_id,
                         name,
                         price,
-                        sprite,
                         can_buy,
                     })
                 })

@@ -18,7 +18,6 @@ use crate::handlers::quest_core::record_kill_for_quests;
 use crate::handlers::quest_log::quest_data_event;
 use crate::handlers::wire::presence_roster_line;
 
-#[allow(dead_code)]
 pub(crate) fn respawn_player_at_start(player: &mut crate::state::Player) {
     let respawn_hp = (player.max_hp * 30 / 100).max(1);
     player.hp = respawn_hp;
@@ -105,7 +104,7 @@ pub(crate) fn kill_player(
             monster_name
         ),
     );
-    log_event("DEATH", &player_name, json!({"killer": monster_name}));
+    log_event("DEATH", player_name, json!({"killer": monster_name}));
     final_stats
 }
 

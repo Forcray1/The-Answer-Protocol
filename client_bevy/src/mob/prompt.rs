@@ -107,8 +107,7 @@ pub(crate) fn interaction_system(
     }
 
     // Show the prompt icon for nearby ground items (use PNJ bubble).
-    if closest_npc.is_none() {
-        if ground_target.0.is_some() {
+    if closest_npc.is_none() && ground_target.0.is_some() {
             // Float the bubble over the closest copy of the targeted item.
             let player_xy = player_transform.translation.truncate();
             let mut closest_item_dist = f32::MAX;
@@ -123,7 +122,6 @@ pub(crate) fn interaction_system(
                     }
                 }
             }
-        }
     }
 
     let show_ground_prompt = closest_npc.is_none() && ground_target.0.is_some();

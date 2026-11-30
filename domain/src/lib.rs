@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 
 pub mod quest;
 pub use quest::{QuestProgress, QuestStage, StageObjective};
@@ -203,10 +202,7 @@ pub struct Inventory {
 
 impl Inventory {
     fn normalize_item_id(id: &str) -> String {
-        id.to_ascii_lowercase()
-            .replace('_', "")
-            .replace('-', "")
-            .replace(' ', "")
+        id.to_ascii_lowercase().replace(['_', '-', ' '], "")
     }
 
     fn bucket_mut(&mut self, bucket: ItemBucket) -> &mut HashMap<ItemId, u32> {
