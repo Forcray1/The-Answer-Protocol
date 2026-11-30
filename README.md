@@ -528,14 +528,19 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 10/06/2026
 	avauclai
     	- Navigation & Chat: Added room-to-room movement, area scanning (look), and proximity-filtered chat.
+		- Set up the Cargo workspace and port 4243, prevented item duplication and separated quest items from droppable items
 11/06/2026:
 	mlorenzo:
 		- Created the classes for all instances
         - Inventory & Quests: Created item management (take, drop) and an NPC quest delivery system (talk) with EXP/item rewards.
+	avauclai:
+		- Added monster stats and loot drops, NPC respawn, the INFO command, equipment and armor
 12/06/2026:
 	mlorenzo:
 		- Added a database in sql persistant throughought the restart and logs of the game/players
 		- Adapted the serveur/main.rs and serveur/handlers.rs to match the database
+	avauclai:
+		- Large refactor of the server: command handlers moved out of main.rs
 16/06/2026:
 	mlorenzo:
 		- Organized all the sprites, items, pnj and zones requiered for the game
@@ -558,6 +563,8 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 		- Added the ZQSD movement
 		- Added animation based on the direction with basic sprites (to be modified)
 		- Added dynamic map building from the actual room of the player
+	avauclai:
+		- Added the GROUP commands, a new XP and level formula, and the first mob sprites, chest and font
 11/07/2026:
 	mlorenzo:
 		- Added the possibility to see other player connected in your room
@@ -578,6 +585,9 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 	avauclai:
 		- Fixed the teleportation bug
 		- Working draft of the inventory UI
+07/08/2026:
+	avauclai:
+		- Updated the README
 12/08/2026:
 	mlorenzo:
 		- Added the move between zones through the bevy client
@@ -593,6 +603,10 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 	avauclai
 		- Quest UI
 		- Health and XP Bar UI
+		- Added the loading screen between rooms
+20/08/2026:
+	avauclai:
+		- Implemented the health and XP bars in the GUI and the server events behind them
 21/08/2026:
 	avauclai
 		- Inventory UI V2
@@ -617,10 +631,16 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 04/10/2026:
 	mlorenzo:
 		- Added the collisions for all the maps
+06/10/2026:
+	avauclai:
+		- Updated the README
 07/10/2026:
 	mlorenzo:
 		- Corrected the issue with the parser for the layers
 		- Did some layers files
+08/10/2026:
+	avauclai:
+		- Added the combat background maps
 09/10/2026:
 	mlorenzo:
 		- Change the debug format for a more explicit display
@@ -645,6 +665,15 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 	mlorenzo:
 		- Finished the implementation of the map with the shadows
 		- edited the PNJ a bit
+14/10/2026:
+	avauclai:
+		- Added the chat box fade-out
+15/10/2026:
+	avauclai:
+		- Added the combat button images
+19/10/2026:
+	avauclai:
+		- Improved the combat screen: action menu, animated cursor and transitions
 26/10/2026:
 	mlorenzo:
 		- Implemented the quest system
@@ -684,6 +713,9 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 		- Main menu reduced to 3 options (Attack / Item / Flee); attack sub-menu has 4 types (Physical / Heavy Phys / Magical / Class1 Magic)
 		- Button images swap dynamically between menus; no white text overlay on main menu (images carry baked-in labels)
 		- Combat end (victory/defeat) now correctly triggers exit transition from within the turn sequence
+06/11/2026:
+	avauclai:
+		- Reworked the attack modes in the combat screen and fixed bugs
 09/11/2026:
 	mlorenzo:
 		- Done the items on the ground, and the drop/take both on terminal and bevy
@@ -722,6 +754,8 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 		- added connect in temporary account without password
 		- Cleaned the enter broadcast
 		- Synced view of player between client_bevy and client
+	avauclai:
+		- Added character animation sprites
 19/11/2026:
 	mlorenzo:
 		- Big rework and clean of the server and domain
@@ -736,4 +770,12 @@ It also ran end-to-end tests against the server, with scripts that are not part 
 	mlorenzo:
 		- Update README
 		- Button pannel for each mandatory commands (press 'n')
+	avauclai:
+		- Placed the sprites and made a large bug-fix patch (quests, combat, inventory, ground items, collisions)
+24/11/2026:
+	avauclai:
+		- Opened the server to the local network, made the server address configurable and added the stat points reset
+30/11/2026:
+	avauclai:
+		- RFC 42TAP compliance, disconnections, input validation, logging, lint, combat events for the room, unique quest items, quest saving and README (with an AI assistant, see Resources)
 ````
