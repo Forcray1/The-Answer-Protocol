@@ -24,8 +24,8 @@ fn quest_completed_event(q: &crate::world::Quest, player: &Player) -> String {
     )
 }
 
-/// True when this quest item on the ground is already done for `player`: taken, held,
-/// worn or handed in. Survives a server restart, unlike `collected_by` alone.
+/// True when this quest item on the ground is already done for `player`: held,
+/// worn or handed in. A player never gets a second copy of a quest item.
 pub(crate) fn quest_item_collected(
     player: &Player,
     ground_item: &RuntimeItem,
@@ -38,8 +38,7 @@ pub(crate) fn quest_item_collected(
     {
         return false;
     }
-    ground_item.collected_by.contains(&player.username)
-        || player.inventory.contains(id)
+    player.inventory.contains(id)
         || player.equipped_medaillon_id.as_ref() == Some(id)
         || player
             .equipement

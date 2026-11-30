@@ -8,7 +8,7 @@ use tokio::sync::broadcast::Sender;
 
 use domain::{CombatState, ItemBucket, RoomId};
 
-use crate::events::{to_all, to_room, GlobalEvent};
+use crate::events::{to_all, to_player, to_room, GlobalEvent};
 use crate::handlers::board::process_board_quest_kill;
 use crate::handlers::player_events::player_stats_event;
 use crate::handlers::quest_core::record_kill_for_quests;
@@ -123,15 +123,19 @@ pub(crate) fn remove_dead_monster(
     room: &RoomId,
     state: &mut ServerState,
     world: &WorldData,
+    tx: &Sender<GlobalEvent>,
 ) {
     // Everybody who was fighting this monster is out of combat.
-    for player in state.players.values_mut() {
+    for (&fighter, player) in state.players.iter_mut() {
         if matches!(&player.combat, CombatState::InCombat { target } if target == m_id) {
             player.combat = CombatState::Idle;
             player.stunned_turns = 0;
+            state.active_combats.remove(&fighter);
+            if fighter != addr {
+                to_player(tx, "EVT COMBAT END target_gone\n".to_string(), fighter);
+            }
         }
     }
-    state.active_combats.remove(&addr);
     if let Some(npcs_in_room) = state.room_npcs.get_mut(room) {
         npcs_in_room.retain(|id| id != m_id);
     }
@@ -191,11 +195,33 @@ pub(crate) struct KillReward {
     pub events: String,
 }
 
+/// Who is fighting, and where.
+pub(crate) struct CombatScene<'a> {
+    pub addr: SocketAddr,
+    pub player: &'a str,
+    /// Room of the fight (a dead player is already somewhere else).
+    pub room: &'a RoomId,
+    pub tx: &'a Sender<GlobalEvent>,
+}
+
+impl CombatScene<'_> {
+    /// `EVT ROOM COMBAT {"player", ...}`: what the other players of the room see.
+    pub fn tell_room(&self, mut news: serde_json::Value) {
+        news["player"] = json!(self.player);
+        to_room(
+            self.tx,
+            Some(self.addr),
+            format!("EVT ROOM COMBAT {}\n", news),
+            self.room.clone(),
+        );
+    }
+}
+
 /// `OK {...}` reply of every attack. RFC 42TAP requires attacker_hp, target_hp, damage and
 /// status (`combat`, `victory` or `defeat`); `extra` adds our own fields.
-/// Every attack ends here, so this is also where combat results are logged.
+/// Every attack ends here, so this is also where combat results are logged and broadcast.
 pub(crate) fn combat_reply(
-    player_name: &str,
+    scene: &CombatScene,
     attacker_hp: i32,
     target_hp: i32,
     damage: i32,
@@ -211,7 +237,15 @@ pub(crate) fn combat_reply(
     if let (Some(reply), Some(extra)) = (reply.as_object_mut(), extra.as_object()) {
         reply.extend(extra.clone());
     }
-    log_event("COMBAT", player_name, reply.clone());
+    log_event("COMBAT", scene.player, reply.clone());
+    let mut news = reply.clone();
+    if let Some(news) = news.as_object_mut() {
+        // Rewards only concern the fighter.
+        for private in ["drops", "notices", "exp", "gold"] {
+            news.remove(private);
+        }
+    }
+    scene.tell_room(news);
     format!("OK {}\n", reply)
 }
 
@@ -276,8 +310,14 @@ pub(crate) fn announce_victory(
         events.push_str(&format!("EVT GOLD {}\n", p.money));
         events.push_str(&quest_data_event(p, state, world));
     }
+    let scene = CombatScene {
+        addr,
+        player: player_name,
+        room,
+        tx,
+    };
     let reply = combat_reply(
-        player_name,
+        &scene,
         attacker_hp,
         0,
         damage,

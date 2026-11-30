@@ -14,7 +14,7 @@ use crate::handlers::combat::{
     set_in_combat,
 };
 use crate::handlers::outcome::{
-    announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill,
+    announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill, CombatScene,
 };
 use crate::handlers::player_events::{player_special_attack_total, player_stats_event};
 use crate::handlers::util::ci_eq;
@@ -119,7 +119,7 @@ pub(crate) fn resolve_magic_attack(
             }
         }
         if monster_dead {
-            remove_dead_monster(addr, &m_id, &current_room_id, state, world);
+            remove_dead_monster(addr, &m_id, &current_room_id, state, world, tx);
             let reward = reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
             announce_victory(
                 addr,
@@ -146,12 +146,18 @@ pub(crate) fn resolve_magic_attack(
                 }
                 stat_str = player_stats_event(player);
             }
+            let scene = CombatScene {
+                addr,
+                player: &player_name,
+                room: &current_room_id,
+                tx,
+            };
             if player_dead {
                 let final_stats = kill_player(addr, &player_name, &monster_name, state, tx);
                 format!(
                     "{}EVT COMBAT END defeat\n{}{}",
                     combat_reply(
-                        &player_name,
+                        &scene,
                         0,
                         monster_hp_left,
                         final_damage,
@@ -166,7 +172,7 @@ pub(crate) fn resolve_magic_attack(
                 format!(
                     "{}EVT COMBAT HIT {} {} {} {}\n{}",
                     combat_reply(
-                        &player_name,
+                        &scene,
                         player_hp,
                         monster_hp_left,
                         final_damage,

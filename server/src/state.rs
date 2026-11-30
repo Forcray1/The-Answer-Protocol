@@ -5,7 +5,6 @@
 // stats, structured equipment, three-bag inventory, and combat state.
 
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::time::Duration;
 use std::time::Instant;
@@ -36,7 +35,6 @@ pub struct RuntimeItem {
     pub uid: u64,
     pub item_id: ItemId,
     pub source: ItemSource,
-    pub collected_by: HashSet<String>,
     /// World-space position (used for ground-item rendering by the Bevy client).
     pub pos_x: f32,
     pub pos_y: f32,
@@ -193,6 +191,13 @@ pub struct DeadNpc {
     pub respawn_at: Instant,
 }
 
+/// A quest item that was taken and comes back later, so that every player can do the quest.
+pub struct PendingItem {
+    pub item: RuntimeItem,
+    pub room_id: RoomId,
+    pub respawn_at: Instant,
+}
+
 pub struct ServerState {
     pub players: HashMap<SocketAddr, Player>,
     pub room_items: HashMap<RoomId, Vec<RuntimeItem>>,
@@ -200,6 +205,7 @@ pub struct ServerState {
     pub npc_hps: HashMap<NpcId, i32>,
     pub active_combats: HashMap<SocketAddr, CombatInstance>,
     pub dead_npcs: Vec<DeadNpc>,
+    pub pending_items: Vec<PendingItem>,
     pub groups: HashMap<GroupId, Group>,
     pub group_counter: u64,
     /// Last uid given to an item on the ground.
@@ -217,6 +223,7 @@ impl ServerState {
             npc_hps: HashMap::new(),
             active_combats: HashMap::new(),
             dead_npcs: Vec::new(),
+            pending_items: Vec::new(),
             groups: HashMap::new(),
             group_counter: 0,
             next_item_uid: 0,
@@ -251,6 +258,40 @@ impl ServerState {
         respawned
     }
 
+    /// Puts back the quest items whose delay is over, as new instances.
+    pub fn update_item_respawns(&mut self) -> Vec<(RuntimeItem, RoomId)> {
+        let now = Instant::now();
+        let (ready, waiting): (Vec<PendingItem>, Vec<PendingItem>) =
+            std::mem::take(&mut self.pending_items)
+                .into_iter()
+                .partition(|pending| now >= pending.respawn_at);
+        self.pending_items = waiting;
+
+        let mut respawned = Vec::new();
+        for mut pending in ready {
+            self.next_item_uid += 1;
+            pending.item.uid = self.next_item_uid;
+            self.room_items
+                .entry(pending.room_id.clone())
+                .or_default()
+                .push(pending.item.clone());
+            respawned.push((pending.item, pending.room_id));
+        }
+        respawned
+    }
+
+    /// Items to write to world.yaml: those on the ground, and those about to come back.
+    pub fn items_to_save(&self) -> HashMap<RoomId, Vec<RuntimeItem>> {
+        let mut items = self.room_items.clone();
+        for pending in &self.pending_items {
+            items
+                .entry(pending.room_id.clone())
+                .or_default()
+                .push(pending.item.clone());
+        }
+        items
+    }
+
     pub fn initialize_from_world(&mut self, world_data: &WorldData) {
         self.board_quests.refresh();
 
@@ -273,7 +314,6 @@ impl ServerState {
                         uid: self.next_item_uid,
                         item_id: id.clone(),
                         source: ItemSource::World,
-                        collected_by: HashSet::new(),
                         pos_x: angle.cos() * radius,
                         pos_y: angle.sin() * radius,
                     }

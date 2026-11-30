@@ -1,4 +1,5 @@
 use crate::combat::components::{CombatButtonVisual, CombatCursorVisual};
+use crate::combat::events::combat_end_message;
 use crate::combat::state::{
     ChargePhase, CombatResource, CombatTransitionPhase, MenuLevel, TurnSequence,
 };
@@ -203,12 +204,7 @@ pub(crate) fn advance_turn_sequence(
                 if (combat.enemy_hp <= 0 || combat.pending_end.is_some())
                     && let Some(reason) = combat.pending_end.take()
                 {
-                    let msg = match reason.as_str() {
-                        "victory" => "Victory! The enemy collapses.".to_string(),
-                        "defeat" => "Defeated... You wake up at the oasis.".to_string(),
-                        _ => "You fled.".to_string(),
-                    };
-                    combat.combat_message = msg;
+                    combat.combat_message = combat_end_message(&reason).to_string();
                     combat.message_timer = 1.5;
                     combat.charge_phase = ChargePhase::Idle;
                     combat.enemy_charge_phase = ChargePhase::Idle;
@@ -232,12 +228,7 @@ pub(crate) fn advance_turn_sequence(
                 }
                 // Check for pending combat end (victory / defeat / flee)
                 if let Some(reason) = combat.pending_end.take() {
-                    let msg = match reason.as_str() {
-                        "victory" => "Victory! The enemy collapses.".to_string(),
-                        "defeat" => "Defeated... You wake up at the oasis.".to_string(),
-                        _ => "You fled.".to_string(),
-                    };
-                    combat.combat_message = msg;
+                    combat.combat_message = combat_end_message(&reason).to_string();
                     combat.message_timer = 1.5;
                     combat.charge_phase = ChargePhase::Idle;
                     combat.enemy_charge_phase = ChargePhase::Idle;

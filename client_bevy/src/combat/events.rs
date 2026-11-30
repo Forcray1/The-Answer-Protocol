@@ -150,31 +150,73 @@ pub(crate) fn listen_combat_events(
             combat.pending_dealt = damage;
         }
 
+        // EVT COMBAT FLEE_FAILED: the fight goes on.
+        if line == "EVT COMBAT FLEE_FAILED" {
+            combat.combat_message = "You could not escape!".to_string();
+            combat.message_timer = 1.5;
+        }
+
+        // EVT ROOM COMBAT {...}: somebody else hit the enemy we are fighting.
+        if let Some((target, hp)) = other_hit(line)
+            && combat.in_combat
+            && combat.enemy_id == target
+        {
+            combat.enemy_hp = hp;
+        }
+
         // EVT COMBAT END <reason>
         if let Some(rest) = line.strip_prefix("EVT COMBAT END ") {
-            let reason = rest.trim().to_string();
-            combat.pending_end = Some(reason.clone());
+            let reason = rest.trim();
             if reason == "victory" {
                 combat.enemy_hp = 0;
             }
-            // If animating, let the sequence driver handle it;
-            // if idle (flee etc.) apply immediately
-            if combat.seq == TurnSequence::Idle {
-                let msg = match reason.as_str() {
-                    "victory" => "Victory! The enemy collapses.".to_string(),
-                    "defeat" => "Defeated... You wake up at the oasis.".to_string(),
-                    _ => "You fled.".to_string(),
-                };
-                combat.combat_message = msg;
-                combat.message_timer = 1.5;
-                combat.phase = CombatTransitionPhase::ExitingToBlack;
-                combat.charge_phase = ChargePhase::Idle;
-                combat.enemy_charge_phase = ChargePhase::Idle;
-                combat.seq = TurnSequence::Idle;
-                combat.pending_end = None;
-            }
+            request_combat_end(&mut combat, reason);
+        }
+
+        // The server says there is no fight any more: never stay stuck in the arena.
+        if matches!(
+            line.as_str(),
+            "ERR 444 NOT_IN_COMBAT" | "ERR 404 NPC_NOT_FOUND"
+        ) && combat.in_combat
+            && combat.pending_end.is_none()
+            && combat.phase == CombatTransitionPhase::None
+        {
+            request_combat_end(&mut combat, "target_gone");
         }
     }
+}
+
+/// Ends the fight, after the animation in progress if there is one.
+fn request_combat_end(combat: &mut CombatResource, reason: &str) {
+    if combat.seq != TurnSequence::Idle {
+        // The turn sequence applies it.
+        combat.pending_end = Some(reason.to_string());
+        return;
+    }
+    combat.combat_message = combat_end_message(reason).to_string();
+    combat.message_timer = 1.5;
+    combat.phase = CombatTransitionPhase::ExitingToBlack;
+    combat.charge_phase = ChargePhase::Idle;
+    combat.enemy_charge_phase = ChargePhase::Idle;
+    combat.pending_end = None;
+}
+
+/// Text shown when a fight ends.
+pub(crate) fn combat_end_message(reason: &str) -> &'static str {
+    match reason {
+        "victory" => "Victory! The enemy collapses.",
+        "defeat" => "Defeated... You wake up at the oasis.",
+        "target_gone" => "The enemy was defeated by somebody else.",
+        _ => "You fled.",
+    }
+}
+
+/// Target and remaining HP in `EVT ROOM COMBAT {"target":..,"target_hp":..}`.
+fn other_hit(line: &str) -> Option<(String, i32)> {
+    let news: serde_json::Value =
+        serde_json::from_str(line.strip_prefix("EVT ROOM COMBAT ")?).ok()?;
+    let hp = news.get("target_hp")?.as_i64()?.try_into().ok()?;
+    Some((news.get("target")?.as_str()?.to_string(), hp))
 }
 
 /// What the combat arena needs to know about the local player, grouped to keep the

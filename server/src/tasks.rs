@@ -8,8 +8,8 @@ use serde_json::json;
 use tokio::sync::broadcast::Sender;
 use tokio::sync::Mutex;
 
-use crate::events::{to_room, GlobalEvent};
-use crate::handlers::{npc_spawn_event, save_player_to_db};
+use crate::events::{to_player, to_room, GlobalEvent};
+use crate::handlers::{item_spawn_event, npc_spawn_event, quest_item_collected, save_player_to_db};
 use crate::logging::{self, log_event};
 use crate::persistence::save_world_state;
 use crate::state::ServerState;
@@ -42,11 +42,37 @@ pub fn spawn_respawn_loop(
                     }
                 }
             }
+            respawn_items(&world, &state, &tx).await;
             for (room_id, message) in events_to_emit {
                 to_room(&tx, None, message, room_id);
             }
         }
     });
+}
+
+/// Puts quest items back on the ground and shows them to the players who still need them.
+async fn respawn_items(world: &WorldData, state: &Mutex<ServerState>, tx: &Sender<GlobalEvent>) {
+    let mut guard = state.lock().await;
+    for (ground_item, room_id) in guard.update_item_respawns() {
+        let Some(item) = world.item_by_id(&ground_item.item_id) else {
+            continue;
+        };
+        log_event(
+            "ITEM_RESPAWN",
+            "server",
+            json!({
+                "item_id": ground_item.item_id,
+                "uid": ground_item.uid,
+                "room": room_id.as_str(),
+            }),
+        );
+        for (&addr, player) in &guard.players {
+            if player.current_room == room_id && !quest_item_collected(player, &ground_item, world)
+            {
+                to_player(tx, item_spawn_event(item, &ground_item), addr);
+            }
+        }
+    }
 }
 
 /// Waits for SIGINT (Ctrl-C), saves players and ground items, then exits.
@@ -57,7 +83,7 @@ pub fn spawn_shutdown_handler(state: Arc<Mutex<ServerState>>, pool: DbPool) {
             let (players_to_save, room_items) = {
                 let guard = state.lock().await;
                 let players = guard.players.values().cloned().collect::<Vec<_>>();
-                let room_items = guard.room_items.clone();
+                let room_items = guard.items_to_save();
                 (players, room_items)
             };
             for player in &players_to_save {

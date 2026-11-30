@@ -59,6 +59,9 @@ pub const NO_STAT_POINTS: &str = "ERR 441 NO_STAT_POINTS\n";
 pub const IN_COMBAT: &str = "ERR 442 IN_COMBAT\n";
 pub const NOTHING_TO_RESET: &str = "ERR 443 NOTHING_TO_RESET\n";
 
+// Extensions: combat.
+pub const NOT_IN_COMBAT: &str = "ERR 444 NOT_IN_COMBAT\n";
+
 // Extensions: quest board and dialogues.
 pub const BOARD_QUEST_ACTIVE: &str = "ERR 451 BOARD_QUEST_ACTIVE\n";
 pub const BOARD_QUEST_TAKEN: &str = "ERR 452 BOARD_QUEST_TAKEN\n";

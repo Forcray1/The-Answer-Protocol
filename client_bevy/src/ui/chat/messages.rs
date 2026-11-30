@@ -85,6 +85,16 @@ pub(crate) fn process_chat_events(
                             }
                         }
                     }
+                    "COMBAT" => {
+                        // Single hits are only in the log view (terminal).
+                        if let Some(news) = combat_news(line) {
+                            history.add(
+                                ChatChannel::Room,
+                                format!("[Room] {}", news),
+                                Color::rgb(1.0, 0.75, 0.55),
+                            );
+                        }
+                    }
                     "PRESENCE" if parts.len() >= 5 => {
                         let action = parts[3];
                         let user = parts[4];
@@ -250,6 +260,20 @@ pub(crate) fn process_chat_events(
                 Color::rgb(1.0, 0.4, 0.4),
             );
         }
+    }
+}
+
+/// How somebody else's fight ended: `EVT ROOM COMBAT {"player":..,"target":..,"status":..}`.
+fn combat_news(line: &str) -> Option<String> {
+    let news: serde_json::Value =
+        serde_json::from_str(line.strip_prefix("EVT ROOM COMBAT ")?).ok()?;
+    let player = news.get("player")?.as_str()?;
+    let target = news.get("target")?.as_str()?;
+    match news.get("status")?.as_str()? {
+        "victory" => Some(format!("{} defeated {}", player, target)),
+        "defeat" => Some(format!("{} was killed by {}", player, target)),
+        "fled" => Some(format!("{} fled from {}", player, target)),
+        _ => None,
     }
 }
 

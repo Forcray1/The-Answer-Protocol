@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 use domain::RoomId;
 
 use crate::handlers::quest_core::quest_item_collected;
-use crate::state::ServerState;
-use crate::world::{Npc, WorldData};
+use crate::state::{RuntimeItem, ServerState};
+use crate::world::{Item, Npc, WorldData};
 
 /// Room id as it travels on the wire (`loc.City`). Ids have no prefix in world.yaml.
 pub(crate) fn wire_room_id(room: &RoomId) -> String {
@@ -63,6 +63,19 @@ pub(crate) fn presence_roster_line(username: &str, skin: &str, x: i64, y: i64) -
     )
 }
 
+/// `EVT ROOM ITEM_SPAWN` for one item on the ground.
+pub fn item_spawn_event(item: &Item, ground_item: &RuntimeItem) -> String {
+    format!(
+        "EVT ROOM ITEM_SPAWN {} {} {} {} {} {}\n",
+        item.id,
+        item.name.replace(' ', "_"),
+        item.sprite.as_deref().unwrap_or("none"),
+        ground_item.pos_x as i32,
+        ground_item.pos_y as i32,
+        ground_item.uid,
+    )
+}
+
 /// Build the `ITEM_SPAWN` events for the items on the ground in `room` that the player
 /// at `addr` can see (quest items they already collected are hidden).
 pub(crate) fn room_item_roster(
@@ -79,16 +92,7 @@ pub(crate) fn room_item_roster(
                 continue;
             }
             if let Some(item) = world.item_by_id(&ri.item_id) {
-                let sprite = item.sprite.as_deref().unwrap_or("none");
-                out.push_str(&format!(
-                    "EVT ROOM ITEM_SPAWN {} {} {} {} {} {}\n",
-                    item.id,
-                    item.name.replace(' ', "_"),
-                    sprite,
-                    ri.pos_x as i32,
-                    ri.pos_y as i32,
-                    ri.uid,
-                ));
+                out.push_str(&item_spawn_event(item, ri));
             }
         }
     }

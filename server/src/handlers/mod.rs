@@ -22,7 +22,8 @@ mod wire;
 
 pub use connect::{process_connect, save_player_to_db};
 pub(crate) use group::remove_group_member;
-pub use wire::npc_spawn_event;
+pub(crate) use quest_core::quest_item_collected;
+pub use wire::{item_spawn_event, npc_spawn_event};
 
 use std::net::SocketAddr;
 use tokio::sync::broadcast::Sender;

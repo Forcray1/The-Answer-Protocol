@@ -9,9 +9,9 @@ use tokio::sync::broadcast::Sender;
 use domain::{CombatState, NpcId, RoomId};
 
 use crate::errors;
-use crate::events::{to_room, GlobalEvent};
+use crate::events::GlobalEvent;
 use crate::handlers::outcome::{
-    announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill,
+    announce_victory, combat_reply, kill_player, remove_dead_monster, reward_kill, CombatScene,
 };
 use crate::handlers::player_events::{player_physical_attack_total, player_stats_event};
 use crate::handlers::util::ci_eq;
@@ -35,38 +35,41 @@ pub(crate) fn get_combat_bg_for_room(room: &RoomId) -> u32 {
     }
 }
 
+/// `FLEE`: 75% chance to end the fight.
 pub fn handle_flee(addr: SocketAddr, state: &mut ServerState, tx: &Sender<GlobalEvent>) -> String {
-    let Some(player) = state.players.get(&addr) else {
+    let Some(player) = state.players.get_mut(&addr) else {
         return errors::NOT_CONNECTED.to_string();
     };
+    let CombatState::InCombat { target } = player.combat.clone() else {
+        return errors::NOT_IN_COMBAT.to_string();
+    };
 
-    let room = player.current_room.clone();
-    let username = player.username.clone();
     let success = rand::thread_rng().gen_range(0..100) < 75;
     log_event(
         "FLEE",
-        &username,
-        json!({"room": room.as_str(), "success": success}),
+        &player.username,
+        json!({
+            "target": target.as_str(),
+            "room": player.current_room.as_str(),
+            "success": success,
+        }),
     );
-
-    if success {
-        if let Some(player) = state.players.get_mut(&addr) {
-            player.combat = CombatState::Idle;
-        }
-        state.active_combats.remove(&addr);
-        to_room(
-            tx,
-            Some(addr),
-            format!(
-                "EVT GLOBAL CHAT {} fled from combat and escaped.\n",
-                username
-            ),
-            room.clone(),
-        );
-        return "OK You fled from combat.\nEVT COMBAT END flee\n".to_string();
+    if !success {
+        return "OK Your escape attempt failed. You remain in combat.\nEVT COMBAT FLEE_FAILED\n"
+            .to_string();
     }
 
-    "OK Your escape attempt failed. You remain in combat.\nEVT COMBAT END flee_failed\n".to_string()
+    player.combat = CombatState::Idle;
+    player.stunned_turns = 0;
+    state.active_combats.remove(&addr);
+    let scene = CombatScene {
+        addr,
+        player: &player.username,
+        room: &player.current_room,
+        tx,
+    };
+    scene.tell_room(json!({"target": target.as_str(), "status": "fled"}));
+    "OK You fled from combat.\nEVT COMBAT END flee\n".to_string()
 }
 
 pub(crate) fn start_combat(addr: SocketAddr, npc: &Npc, state: &mut ServerState) -> String {
@@ -161,7 +164,7 @@ pub(crate) fn handle_stunned_turn(
     world: &WorldData,
     tx: &Sender<GlobalEvent>,
 ) -> Option<String> {
-    let (player_name, target_npc_id, player_armor) = {
+    let (player_name, room, target_npc_id, player_armor) = {
         let player = state.players.get(&addr)?;
         if player.stunned_turns == 0 {
             return None;
@@ -172,6 +175,7 @@ pub(crate) fn handle_stunned_turn(
         };
         (
             player.username.clone(),
+            player.current_room.clone(),
             target,
             player.stats.defense + player.equipement.total_defense(),
         )
@@ -195,12 +199,18 @@ pub(crate) fn handle_stunned_turn(
     let player_dead = player_hp <= 0;
     let stat_str = player_stats_event(player);
 
+    let scene = CombatScene {
+        addr,
+        player: &player_name,
+        room: &room,
+        tx,
+    };
     if player_dead {
         let final_stats = kill_player(addr, &player_name, &monster_name, state, tx);
         Some(format!(
             "{}EVT COMBAT STUN {}\nEVT COMBAT END defeat\n{}{}",
             combat_reply(
-                &player_name,
+                &scene,
                 0,
                 monster_hp_left,
                 0,
@@ -219,7 +229,7 @@ pub(crate) fn handle_stunned_turn(
         Some(format!(
             "{}EVT COMBAT STUN {}\nEVT COMBAT STUN_HIT {} {} {}\n{}",
             combat_reply(
-                &player_name,
+                &scene,
                 player_hp,
                 monster_hp_left,
                 0,
@@ -342,7 +352,7 @@ pub(crate) fn resolve_attack(
             }
         }
         if monster_dead {
-            remove_dead_monster(addr, &m_id, &current_room_id, state, world);
+            remove_dead_monster(addr, &m_id, &current_room_id, state, world, tx);
             let reward = reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
             announce_victory(
                 addr,
@@ -369,12 +379,18 @@ pub(crate) fn resolve_attack(
                 }
                 stat_str = player_stats_event(player);
             }
+            let scene = CombatScene {
+                addr,
+                player: &player_name,
+                room: &current_room_id,
+                tx,
+            };
             if player_dead {
                 let final_stats = kill_player(addr, &player_name, &monster_name, state, tx);
                 format!(
                     "{}EVT COMBAT END defeat\n{}{}",
                     combat_reply(
-                        &player_name,
+                        &scene,
                         0,
                         monster_hp_left,
                         final_damage,
@@ -389,7 +405,7 @@ pub(crate) fn resolve_attack(
                 format!(
                     "{}EVT COMBAT HIT {} {} {} {}\n{}",
                     combat_reply(
-                        &player_name,
+                        &scene,
                         player_hp,
                         monster_hp_left,
                         final_damage,

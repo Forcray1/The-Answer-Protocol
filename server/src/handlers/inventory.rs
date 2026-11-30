@@ -2,6 +2,7 @@
 
 use serde_json::json;
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast::Sender;
 
 use crate::errors;
@@ -11,9 +12,12 @@ use crate::handlers::player_events::{
 };
 use crate::handlers::quest_core::quest_item_collected;
 use crate::logging::log_event;
-use crate::state::ServerState;
+use crate::state::{PendingItem, ServerState};
 use crate::world::WorldData;
 use domain::CombatState;
+
+/// Time before a quest item that was taken is on the ground again.
+const QUEST_ITEM_RESPAWN: Duration = Duration::from_secs(60);
 
 pub(crate) fn handle_inventory(addr: SocketAddr, state: &ServerState, world: &WorldData) -> String {
     let Some(player) = state.players.get(&addr) else {
@@ -111,12 +115,14 @@ pub(crate) fn handle_take(
     };
     let uid = items_in_room[index].uid;
     let is_quest_item = item.r#type == crate::world::ItemType::Quest;
+    let taken = items_in_room.remove(index);
+    // A quest item comes back later, otherwise only one player could ever do the quest.
     if is_quest_item {
-        items_in_room[index]
-            .collected_by
-            .insert(player.username.clone());
-    } else {
-        items_in_room.remove(index);
+        state.pending_items.push(PendingItem {
+            item: taken,
+            room_id: current_room_id.clone(),
+            respawn_at: Instant::now() + QUEST_ITEM_RESPAWN,
+        });
     }
 
     player.inventory.add(item.id.clone(), item.bucket());
@@ -142,19 +148,16 @@ pub(crate) fn handle_take(
             }
         }
     }
-    // A quest item only disappears for its collector: others can still take their copy.
-    let despawn = format!("EVT ROOM ITEM_DESPAWN {} {}\n", item.id, uid);
-    let own_despawn = if is_quest_item {
-        despawn
-    } else {
-        to_room(tx, None, despawn, current_room_id);
-        String::new()
-    };
+    to_room(
+        tx,
+        None,
+        format!("EVT ROOM ITEM_DESPAWN {} {}\n", item.id, uid),
+        current_room_id,
+    );
     format!(
-        "OK taken={}\n{}{}{}{}",
+        "OK taken={}\n{}{}{}",
         item.id,
         quest_events,
-        own_despawn,
         get_inv_data_event(player, world),
         player_stats_event(player)
     )
@@ -194,7 +197,6 @@ pub(crate) fn handle_drop(
                     uid,
                     item_id: item_id.clone(),
                     source: crate::state::ItemSource::PlayerDrop,
-                    collected_by: std::collections::HashSet::new(),
                     pos_x: drop_x,
                     pos_y: drop_y,
                 });
