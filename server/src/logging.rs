@@ -4,8 +4,9 @@
 //! the terminal (it often holds the lock on the game state). A dedicated thread writes.
 //! `INFO` and `WARN` go to stdout, `ERROR` to stderr, and everything to the file.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::OnceLock;
@@ -53,7 +54,9 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 pub fn start() {
     let (sender, receiver) = sync_channel(QUEUE_CAPACITY);
     if QUEUE.set(sender).is_ok() {
-        std::thread::spawn(move || write_lines(receiver));
+        // Opened right away, while file descriptors are available.
+        let file = LogFile(LogFile::open().ok());
+        std::thread::spawn(move || write_lines(receiver, file));
     }
     // A panic is a bug: keep a trace of it in the log.
     let default_hook = std::panic::take_hook();
@@ -116,8 +119,28 @@ fn format_line(level: Level, event: &str, player: &str, details: Value) -> Strin
     .to_string()
 }
 
+/// `logs.json`, kept open: opening it for each write would fail, and lose the line, when the
+/// server runs out of file descriptors. It is opened again if it was moved or deleted.
+struct LogFile(Option<File>);
+
+impl LogFile {
+    fn open() -> std::io::Result<File> {
+        OpenOptions::new().create(true).append(true).open(LOG_FILE)
+    }
+
+    fn write(&mut self, text: &str) -> std::io::Result<()> {
+        if self.0.is_none() || !Path::new(LOG_FILE).exists() {
+            self.0 = Some(Self::open()?);
+        }
+        match &mut self.0 {
+            Some(file) => file.write_all(text.as_bytes()),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Writer thread: takes what is queued and writes it in one go.
-fn write_lines(receiver: Receiver<Message>) {
+fn write_lines(receiver: Receiver<Message>, mut file: LogFile) {
     while let Ok(first) = receiver.recv() {
         let (mut all, mut out, mut err) = (String::new(), String::new(), String::new());
         let mut add = |level: Level, line: &str| {
@@ -147,13 +170,7 @@ fn write_lines(receiver: Receiver<Message>) {
             );
         }
 
-        // The file is opened for each batch, so it can be rotated or deleted while we run.
-        let written = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(LOG_FILE)
-            .and_then(|mut file| file.write_all(all.as_bytes()));
-        if let Err(e) = written {
+        if let Err(e) = file.write(&all) {
             err.push_str(&format!("[LOG] Cannot write {}: {}\n", LOG_FILE, e));
         }
         let _ = std::io::stdout().write_all(out.as_bytes());
