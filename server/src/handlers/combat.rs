@@ -59,9 +59,10 @@ pub fn handle_flee(addr: SocketAddr, state: &mut ServerState, tx: &Sender<Global
             .to_string();
     }
 
-    player.combat = CombatState::Idle;
-    player.stunned_turns = 0;
-    state.active_combats.remove(&addr);
+    state.leave_combat(addr);
+    let Some(player) = state.players.get(&addr) else {
+        return errors::NOT_CONNECTED.to_string();
+    };
     let scene = CombatScene {
         addr,
         player: &player.username,
@@ -348,21 +349,17 @@ pub(crate) fn resolve_attack(
     }
 
     if let Some(m_id) = monster_id_found {
-        let mut monster_dead = false;
-        let mut monster_hp_left = 0;
         let mut final_damage = damage_after_defense(player_damage, monster_defense);
         if heavy {
             final_damage += heavy_bonus_damage(attack_total, monster_defense);
         }
-        if let Some(hp) = state.npc_hps.get_mut(&m_id) {
-            *hp -= final_damage;
-            monster_hp_left = *hp;
-            if *hp <= 0 {
-                monster_dead = true;
-            }
-        }
+        let hp = state.npc_hps.entry(m_id.clone()).or_insert(max_hp_monster);
+        *hp -= final_damage;
+        let monster_hp_left = *hp;
+        let monster_dead = monster_hp_left <= 0;
         if monster_dead {
-            remove_dead_monster(addr, &m_id, &current_room_id, state, world, tx);
+            let exp_gained =
+                remove_dead_monster(addr, &m_id, exp_gained, &current_room_id, state, world, tx);
             let reward = reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
             announce_victory(
                 addr,

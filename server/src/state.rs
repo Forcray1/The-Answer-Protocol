@@ -338,8 +338,30 @@ impl ServerState {
     }
 
     pub fn remove_player(&mut self, addr: SocketAddr) -> Option<Player> {
-        self.active_combats.remove(&addr);
+        self.leave_combat(addr);
         self.players.remove(&addr)
+    }
+
+    /// Takes `addr` out of its fight (flee, death, room change, disconnect).
+    /// When nobody fights the monster any more, it heals back to full: a missing
+    /// `npc_hps` entry means full HP.
+    pub fn leave_combat(&mut self, addr: SocketAddr) {
+        self.active_combats.remove(&addr);
+        let Some(player) = self.players.get_mut(&addr) else {
+            return;
+        };
+        player.stunned_turns = 0;
+        let CombatState::InCombat { target } =
+            std::mem::replace(&mut player.combat, CombatState::Idle)
+        else {
+            return;
+        };
+        let still_fought = self.players.values().any(
+            |p| matches!(&p.combat, CombatState::InCombat { target: t } if *t == target),
+        );
+        if !still_fought {
+            self.npc_hps.remove(&target);
+        }
     }
 
     pub fn get_player_mut(&mut self, addr: SocketAddr) -> Option<&mut Player> {

@@ -109,17 +109,13 @@ pub(crate) fn resolve_magic_attack(
         if heavy {
             final_damage += heavy_bonus_damage(attack_total, monster_spe_def);
         }
-        let mut monster_dead = false;
-        let mut monster_hp_left = 0;
-        if let Some(hp) = state.npc_hps.get_mut(&m_id) {
-            *hp -= final_damage;
-            monster_hp_left = *hp;
-            if *hp <= 0 {
-                monster_dead = true;
-            }
-        }
+        let hp = state.npc_hps.entry(m_id.clone()).or_insert(max_hp_monster);
+        *hp -= final_damage;
+        let monster_hp_left = *hp;
+        let monster_dead = monster_hp_left <= 0;
         if monster_dead {
-            remove_dead_monster(addr, &m_id, &current_room_id, state, world, tx);
+            let exp_gained =
+                remove_dead_monster(addr, &m_id, exp_gained, &current_room_id, state, world, tx);
             let reward = reward_kill(addr, &m_id, exp_gained, monster_drops, state, world, tx);
             announce_victory(
                 addr,

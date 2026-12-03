@@ -272,7 +272,7 @@ damage_to_player = max(1, enemy.damage - (defense + armor defense))    (special_
 - Players start with **100 HP** (`max_hp`, raised by level-ups through stat points); enemies have their own `hp`, `damage`, `defense`, `special_defense` and `exp_reward` in `world.yaml`.
 - `STATUS` returns the current HP, the combat status, level, XP, gold and location as JSON.
 - Every attack is rate-limited to one per second (`ERR 429 ATTACK_COOLDOWN`).
-- Combat results are broadcast: the other players of the room receive `EVT ROOM COMBAT {"player","target","damage","target_hp","damage_taken","status", ...}` for every attack (status `combat`, `victory` or `defeat`) and when somebody flees (`fled`). `EVT ROOM MOB_DESPAWN` tells them that a monster died, and everybody who was fighting it gets `EVT COMBAT END target_gone`. Deaths are also announced in the global chat.
+- Combat results are broadcast: the other players of the room receive `EVT ROOM COMBAT {"player","target","damage","target_hp","damage_taken","status", ...}` for every attack (status `combat`, `victory` or `defeat`) and when somebody flees (`fled`). `EVT ROOM MOB_DESPAWN` tells them that a monster died, and everybody who was fighting it gets `EVT COMBAT XP_SHARE <xp>` then `EVT COMBAT END target_gone`. The monster's XP is split evenly (rounded up) between the killer and the players still fighting it; gold, loot and quest progress go to the killer. Deaths are also announced in the global chat.
 
 **Combat commands (our additions to the base `ATTACK`).**
 

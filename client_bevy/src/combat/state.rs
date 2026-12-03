@@ -52,6 +52,33 @@ pub struct CombatResource {
     pub heavy_blocked_turns: u32,
     /// If true, the next player turn is an automatic stun/recharge turn.
     pub skip_next_player_turn: bool,
+    /// HP shown on the bars while a turn plays out. The server answers before the
+    /// animations, so the real values are held back until each hit lands.
+    pub shown_enemy_hp: Option<i32>,
+    pub shown_player_hp: Option<i32>,
+    /// XP received for helping when somebody else landed the killing blow.
+    pub shared_xp: Option<i32>,
+}
+
+impl CombatResource {
+    /// Freezes both HP bars at their current values until the hits land.
+    pub fn freeze_hp(&mut self, player_hp: i32) {
+        self.shown_enemy_hp = Some(self.enemy_hp);
+        self.shown_player_hp = Some(player_hp);
+    }
+
+    /// Starts the player's lunge after an attack was sent.
+    pub fn begin_player_attack(&mut self, player_hp: i32) {
+        self.freeze_hp(player_hp);
+        self.charge_phase = ChargePhase::ChargingForward;
+        self.seq = TurnSequence::PlayerCharging;
+    }
+
+    /// Shows the real HP on both bars again.
+    pub fn release_hp(&mut self) {
+        self.shown_enemy_hp = None;
+        self.shown_player_hp = None;
+    }
 }
 
 /// Sequencer for player-attack -> pause -> enemy-attack -> pause -> input.

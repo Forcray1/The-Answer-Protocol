@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast::Sender;
 
-use domain::{CombatState, Direction, ItemId};
+use domain::{Direction, ItemId};
 
 use crate::errors;
 use crate::events::{to_room, GlobalEvent};
@@ -139,12 +139,10 @@ pub(crate) fn handle_move(
         let (px, py) = (player.pos_x, player.pos_y);
         player.current_room = next_room.clone();
         player.last_move = Some(Instant::now());
-        // Leaving the room ends the fight.
-        player.combat = CombatState::Idle;
-        player.stunned_turns = 0;
-        state.active_combats.remove(&addr);
         (old_room, next_room, username, skin, px, py)
     };
+    // Leaving the room ends the fight.
+    state.leave_combat(addr);
 
     log_event(
         "MOVE",

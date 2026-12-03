@@ -122,8 +122,10 @@ pub(crate) fn update_combat_hp_bars(
         text.sections[0].value = combat.combat_message.clone();
     }
 
+    let enemy_hp = combat.shown_enemy_hp.unwrap_or(combat.enemy_hp);
+    let player_hp = combat.shown_player_hp.unwrap_or(stats.hp);
     let e_pct = if combat.enemy_max_hp > 0 {
-        (combat.enemy_hp as f32 / combat.enemy_max_hp as f32).clamp(0.0, 1.0) * 100.0
+        (enemy_hp as f32 / combat.enemy_max_hp as f32).clamp(0.0, 1.0) * 100.0
     } else {
         0.0
     };
@@ -134,11 +136,11 @@ pub(crate) fn update_combat_hp_bars(
         && !text.sections.is_empty()
     {
         text.sections[0].value =
-            format!("HP : {} / {}", combat.enemy_hp.max(0), combat.enemy_max_hp);
+            format!("HP : {} / {}", enemy_hp.max(0), combat.enemy_max_hp);
     }
 
     let p_pct = if stats.max_hp > 0 {
-        (stats.hp as f32 / stats.max_hp as f32).clamp(0.0, 1.0) * 100.0
+        (player_hp as f32 / stats.max_hp as f32).clamp(0.0, 1.0) * 100.0
     } else {
         0.0
     };
@@ -148,7 +150,7 @@ pub(crate) fn update_combat_hp_bars(
     if let Ok(mut text) = player_text_q.get_single_mut()
         && !text.sections.is_empty()
     {
-        text.sections[0].value = format!("HP : {} / {}", stats.hp.max(0), stats.max_hp);
+        text.sections[0].value = format!("HP : {} / {}", player_hp.max(0), stats.max_hp);
     }
 }
 
@@ -215,6 +217,8 @@ pub(crate) fn animate_player_charge(
                     if combat.pending_end.as_deref() == Some("victory") {
                         combat.enemy_hp = 0;
                     }
+                    // The blow lands: the enemy bar drops now.
+                    combat.shown_enemy_hp = None;
                 }
             }
             ChargePhase::AtPeak => {
@@ -267,6 +271,13 @@ pub(crate) fn animate_enemy_charge(
                     tf.translation.x = target_x;
                     combat.enemy_charge_phase = ChargePhase::AtPeak;
                     combat.seq_timer = 0.10;
+                    // The blow lands: the player bar drops now. On a defeat the
+                    // stats already hold the respawn HP, so show the knockout.
+                    combat.shown_player_hp = if combat.pending_end.as_deref() == Some("defeat") {
+                        Some(0)
+                    } else {
+                        None
+                    };
                 }
             }
             ChargePhase::AtPeak => {

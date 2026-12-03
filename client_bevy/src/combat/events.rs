@@ -81,6 +81,9 @@ pub(crate) fn listen_combat_events(
                 combat.seq_timer = 0.0;
                 combat.heavy_blocked_turns = 0;
                 combat.skip_next_player_turn = false;
+                combat.pending_end = None;
+                combat.shared_xp = None;
+                combat.release_hp();
                 combat.enemy_id = parts[0].to_string();
                 combat.enemy_scale = mobs
                     .iter()
@@ -162,6 +165,11 @@ pub(crate) fn listen_combat_events(
             combat.pending_dealt = damage;
         }
 
+        // EVT COMBAT XP_SHARE <xp>: somebody else killed our enemy, we get a share.
+        if let Some(rest) = line.strip_prefix("EVT COMBAT XP_SHARE ") {
+            combat.shared_xp = rest.trim().parse().ok();
+        }
+
         // EVT COMBAT FLEE_FAILED: the fight goes on.
         if line == "EVT COMBAT FLEE_FAILED" {
             combat.combat_message = "You could not escape!".to_string();
@@ -205,7 +213,7 @@ fn request_combat_end(combat: &mut CombatResource, reason: &str) {
         combat.pending_end = Some(reason.to_string());
         return;
     }
-    combat.combat_message = combat_end_message(reason).to_string();
+    combat.combat_message = combat_end_message(reason, combat.shared_xp);
     combat.message_timer = 1.5;
     combat.phase = CombatTransitionPhase::ExitingToBlack;
     combat.charge_phase = ChargePhase::Idle;
@@ -214,13 +222,17 @@ fn request_combat_end(combat: &mut CombatResource, reason: &str) {
 }
 
 /// Text shown when a fight ends.
-pub(crate) fn combat_end_message(reason: &str) -> &'static str {
+pub(crate) fn combat_end_message(reason: &str, shared_xp: Option<i32>) -> String {
+    if let ("target_gone", Some(xp)) = (reason, shared_xp) {
+        return format!("Victory! The enemy falls. Your share: {} XP.", xp);
+    }
     match reason {
         "victory" => "Victory! The enemy collapses.",
         "defeat" => "Defeated... You wake up at the oasis.",
         "target_gone" => "The enemy was defeated by somebody else.",
         _ => "You fled.",
     }
+    .to_string()
 }
 
 /// Target and remaining HP in `EVT ROOM COMBAT {"target":..,"target_hp":..}`.

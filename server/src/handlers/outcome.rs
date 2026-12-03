@@ -80,7 +80,7 @@ pub(crate) fn kill_player(
     state: &mut ServerState,
     tx: &Sender<GlobalEvent>,
 ) -> String {
-    state.active_combats.remove(&addr);
+    state.leave_combat(addr);
     let (username, skin, old_room, final_stats) = if let Some(player) = state.players.get_mut(&addr)
     {
         let username = player.username.clone();
@@ -116,25 +116,57 @@ pub(crate) fn kill_player(
     final_stats
 }
 
+/// XP each participant gets when `participants` players share `exp`.
+/// Rounded up, so nobody who helped gets 0.
+pub(crate) fn xp_share(exp: i32, participants: usize) -> i32 {
+    let participants = participants.max(1) as i32;
+    (exp + participants - 1) / participants
+}
+
 /// Ends the fight against a monster that just died and schedules its respawn.
+/// The XP is split evenly between the killer and everybody still fighting it:
+/// the helpers get their share here, the killer's share is returned.
 pub(crate) fn remove_dead_monster(
     addr: SocketAddr,
     m_id: &domain::NpcId,
+    exp: i32,
     room: &RoomId,
     state: &mut ServerState,
     world: &WorldData,
     tx: &Sender<GlobalEvent>,
-) {
+) -> i32 {
     // Everybody who was fighting this monster is out of combat.
+    let mut helpers = Vec::new();
     for (&fighter, player) in state.players.iter_mut() {
         if matches!(&player.combat, CombatState::InCombat { target } if target == m_id) {
             player.combat = CombatState::Idle;
             player.stunned_turns = 0;
             state.active_combats.remove(&fighter);
             if fighter != addr {
-                to_player(tx, "EVT COMBAT END target_gone\n".to_string(), fighter);
+                helpers.push(fighter);
             }
         }
+    }
+    let share = xp_share(exp, helpers.len() + 1);
+    for helper in helpers {
+        let Some(player) = state.players.get_mut(&helper) else {
+            continue;
+        };
+        player.add_xp_with_world(share, world);
+        log_event(
+            "XP_SHARE",
+            &player.username,
+            json!({"target": m_id.as_str(), "exp": share}),
+        );
+        to_player(
+            tx,
+            format!(
+                "EVT COMBAT XP_SHARE {}\nEVT COMBAT END target_gone\n{}",
+                share,
+                player_stats_event(player)
+            ),
+            helper,
+        );
     }
     if let Some(npcs_in_room) = state.room_npcs.get_mut(room) {
         npcs_in_room.retain(|id| id != m_id);
@@ -147,6 +179,7 @@ pub(crate) fn remove_dead_monster(
             respawn_at: Instant::now() + Duration::from_secs(delay),
         });
     }
+    share
 }
 
 /// Rolls the loot table of a dead monster into the player's inventory.
@@ -331,4 +364,18 @@ pub(crate) fn announce_victory(
         }),
     );
     format!("{}EVT COMBAT END victory\n{}", reply, events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::xp_share;
+
+    #[test]
+    fn splits_xp_evenly_rounding_up() {
+        assert_eq!(xp_share(30, 1), 30);
+        assert_eq!(xp_share(30, 2), 15);
+        assert_eq!(xp_share(10, 3), 4);
+        assert_eq!(xp_share(1, 4), 1);
+        assert_eq!(xp_share(0, 2), 0);
+    }
 }

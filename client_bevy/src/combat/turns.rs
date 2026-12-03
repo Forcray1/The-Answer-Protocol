@@ -5,6 +5,7 @@ use crate::combat::state::{
 };
 use crate::net::NetworkSender;
 use crate::player::LocalPlayerName;
+use crate::ui::PlayerStats;
 use bevy::prelude::*;
 
 pub(crate) fn handle_combat_inputs(
@@ -12,6 +13,7 @@ pub(crate) fn handle_combat_inputs(
     mut combat: ResMut<CombatResource>,
     sender: Res<NetworkSender>,
     console: Option<Res<crate::ui::ChatConsole>>,
+    stats: Res<PlayerStats>,
 ) {
     if !combat.in_combat || combat.phase != CombatTransitionPhase::None {
         return;
@@ -114,8 +116,7 @@ pub(crate) fn handle_combat_inputs(
                     if !combat.enemy_id.is_empty() {
                         let _ = sender.0.send(format!("ATTACK {}\n", combat.enemy_id));
                         combat.combat_message = format!("You attack {}!", combat.enemy_name);
-                        combat.charge_phase = ChargePhase::ChargingForward;
-                        combat.seq = TurnSequence::PlayerCharging;
+                        combat.begin_player_attack(stats.hp);
                     }
                     combat.menu_level = MenuLevel::Main;
                     combat.selected_action = 0;
@@ -129,8 +130,7 @@ pub(crate) fn handle_combat_inputs(
                         let _ = sender.0.send(format!("ATTACK_HEAVY {}\n", combat.enemy_id));
                         combat.combat_message =
                             format!("You charge a heavy blow at {}!", combat.enemy_name);
-                        combat.charge_phase = ChargePhase::ChargingForward;
-                        combat.seq = TurnSequence::PlayerCharging;
+                        combat.begin_player_attack(stats.hp);
                         combat.heavy_blocked_turns = 1;
                         combat.skip_next_player_turn = true;
                     }
@@ -142,8 +142,7 @@ pub(crate) fn handle_combat_inputs(
                     if !combat.enemy_id.is_empty() {
                         let _ = sender.0.send(format!("ATTACK_MAGIC {}\n", combat.enemy_id));
                         combat.combat_message = format!("You cast magic at {}!", combat.enemy_name);
-                        combat.charge_phase = ChargePhase::ChargingForward;
-                        combat.seq = TurnSequence::PlayerCharging;
+                        combat.begin_player_attack(stats.hp);
                     }
                     combat.menu_level = MenuLevel::Main;
                     combat.selected_action = 0;
@@ -159,8 +158,7 @@ pub(crate) fn handle_combat_inputs(
                             .send(format!("ATTACK_MAGIC_HEAVY {}\n", combat.enemy_id));
                         combat.combat_message =
                             format!("You channel class magic at {}!", combat.enemy_name);
-                        combat.charge_phase = ChargePhase::ChargingForward;
-                        combat.seq = TurnSequence::PlayerCharging;
+                        combat.begin_player_attack(stats.hp);
                         combat.heavy_blocked_turns = 1;
                         combat.skip_next_player_turn = true;
                     }
@@ -193,6 +191,7 @@ pub(crate) fn advance_turn_sequence(
     time: Res<Time>,
     sender: Res<NetworkSender>,
     local_name: Res<LocalPlayerName>,
+    stats: Res<PlayerStats>,
     mut combat: ResMut<CombatResource>,
 ) {
     let dt = time.delta_seconds();
@@ -201,10 +200,12 @@ pub(crate) fn advance_turn_sequence(
             combat.seq_timer -= dt;
             if combat.seq_timer <= 0.0 {
                 // If enemy is defeated or combat has ended, finish immediately
-                if (combat.enemy_hp <= 0 || combat.pending_end.is_some())
+                // On a defeat, the enemy still plays its killing blow first.
+                if combat.pending_end.as_deref() != Some("defeat")
                     && let Some(reason) = combat.pending_end.take()
                 {
-                    combat.combat_message = combat_end_message(&reason).to_string();
+                    combat.release_hp();
+                    combat.combat_message = combat_end_message(&reason, combat.shared_xp);
                     combat.message_timer = 1.5;
                     combat.charge_phase = ChargePhase::Idle;
                     combat.enemy_charge_phase = ChargePhase::Idle;
@@ -228,7 +229,8 @@ pub(crate) fn advance_turn_sequence(
                 }
                 // Check for pending combat end (victory / defeat / flee)
                 if let Some(reason) = combat.pending_end.take() {
-                    combat.combat_message = combat_end_message(&reason).to_string();
+                    combat.release_hp();
+                    combat.combat_message = combat_end_message(&reason, combat.shared_xp);
                     combat.message_timer = 1.5;
                     combat.charge_phase = ChargePhase::Idle;
                     combat.enemy_charge_phase = ChargePhase::Idle;
@@ -260,6 +262,7 @@ pub(crate) fn advance_turn_sequence(
             if combat.seq_timer <= 0.0 {
                 if !combat.enemy_id.is_empty() {
                     let _ = sender.0.send(format!("ATTACK {}\n", combat.enemy_id));
+                    combat.freeze_hp(stats.hp);
                     combat.enemy_charge_phase = ChargePhase::ChargingForward;
                     combat.seq = TurnSequence::EnemyCharging;
                 } else {
